@@ -21,10 +21,31 @@ export const hasMicCapture = () =>
 
 export const shouldUseWavFallback = () => hasMicCapture() && (isIOS() || !getSpeechRecognitionCtor());
 
-function waitVoices(synth, timeout = 700) {
+/* Référence globale pour éviter le garbage-collection prématuré d'utterance sous Chrome/Safari */
+let activeUtterance = null;
+let speechUnlocked = false;
+
+export function unlockSpeechSynthesis() {
+  if (!hasSpeechSynthesis()) return;
+  try {
+    const synth = window.speechSynthesis;
+    if (synth.paused) synth.resume();
+    if (!speechUnlocked) {
+      const prime = new window.SpeechSynthesisUtterance(" ");
+      prime.volume = 0;
+      prime.rate = 10;
+      prime.lang = "en-US";
+      activeUtterance = prime;
+      synth.speak(prime);
+      speechUnlocked = true;
+    }
+  } catch {}
+}
+
+function waitVoices(synth, timeout = 800) {
+  const existing = synth.getVoices() || [];
+  if (existing.length > 0) return Promise.resolve(existing);
   return new Promise((resolve) => {
-    const voices = synth.getVoices() || [];
-    if (voices.length > 0) return resolve(voices);
     let done = false;
     const finish = () => {
       if (done) return;
@@ -56,8 +77,24 @@ export function listEnglishVoices() {
 
 export function stopSpeaking() {
   try {
+    activeUtterance = null;
     if (hasSpeechSynthesis()) window.speechSynthesis.cancel();
   } catch {}
+}
+
+function pickVoice(voices, { voiceURI = "", lang = "en" }) {
+  const isFr = lang === "fr";
+  if (isFr) {
+    return voices.find((v) => /fr-FR/i.test(v.lang)) || voices.find((v) => /^fr/i.test(v.lang)) || null;
+  }
+  return (
+    (voiceURI ? voices.find((v) => v.voiceURI === voiceURI) : null) ||
+    voices.find((v) => /en-GB/i.test(v.lang) && v.localService) ||
+    voices.find((v) => /en-US/i.test(v.lang) && v.localService) ||
+    voices.find((v) => /en-GB/i.test(v.lang)) ||
+    voices.find((v) => /^en/i.test(v.lang)) ||
+    null
+  );
 }
 
 export function speakText(text, { voiceURI = "", rate = 0.95, lang = "en" } = {}) {
@@ -65,39 +102,76 @@ export function speakText(text, { voiceURI = "", rate = 0.95, lang = "en" } = {}
     if (!hasSpeechSynthesis() || !text) return resolve(false);
     const synth = window.speechSynthesis;
     let done = false;
+
     const finish = (ok) => {
       if (done) return;
       done = true;
       clearTimeout(guard);
+      clearInterval(resumeHeartbeat);
       resolve(ok);
     };
-    const guard = setTimeout(() => finish(false), Math.max(5000, String(text).length * 115 + 4500));
 
-    (async () => {
+    const guard = setTimeout(() => finish(false), Math.max(6000, String(text).length * 130 + 5000));
+    /* Contournement du bug Chrome qui met parfois speechSynthesis en pause après ~15s */
+    const resumeHeartbeat = setInterval(() => {
       try {
-        synth.cancel();
-        const voices = await waitVoices(synth);
-        const utt = new window.SpeechSynthesisUtterance(text);
+        if (synth.speaking && synth.paused) synth.resume();
+      } catch {}
+    }, 3000);
+
+    const launch = (voices, allowRetry) => {
+      try {
+        if (synth.paused) synth.resume();
+        const utt = new window.SpeechSynthesisUtterance(String(text));
         const isFr = lang === "fr";
-        const voice = isFr
-          ? voices.find((v) => /fr-FR/i.test(v.lang)) || voices.find((v) => /^fr/i.test(v.lang))
-          : voices.find((v) => voiceURI && v.voiceURI === voiceURI) ||
-            voices.find((v) => /en-GB/i.test(v.lang)) ||
-            voices.find((v) => /^en/i.test(v.lang));
+        const voice = allowRetry ? pickVoice(voices, { voiceURI, lang }) : null;
         if (voice) {
           utt.voice = voice;
           utt.lang = voice.lang;
         } else {
           utt.lang = isFr ? "fr-FR" : "en-US";
         }
-        utt.rate = rate;
-        utt.onend = () => finish(true);
-        utt.onerror = () => finish(false);
+        utt.rate = Math.max(0.5, Math.min(2, Number(rate) || 0.95));
+        utt.volume = 1;
+        utt.onend = () => {
+          if (activeUtterance === utt) activeUtterance = null;
+          finish(true);
+        };
+        utt.onerror = () => {
+          if (allowRetry && voice) {
+            /* Si la voix sélectionnée échoue, on retente avec la voix système par défaut */
+            launch([], false);
+          } else {
+            if (activeUtterance === utt) activeUtterance = null;
+            finish(false);
+          }
+        };
+        activeUtterance = utt;
         synth.speak(utt);
       } catch {
         finish(false);
       }
-    })();
+    };
+
+    const startWithVoices = (voices) => {
+      /* Évite le bug Chrome/Safari où cancel() + speak() dans le même tick avale le nouveau speak() */
+      if (synth.speaking || synth.pending) {
+        try {
+          synth.cancel();
+        } catch {}
+        setTimeout(() => launch(voices, true), 60);
+      } else {
+        launch(voices, true);
+      }
+    };
+
+    const immediateVoices = synth.getVoices() || [];
+    if (immediateVoices.length > 0) {
+      /* Synchrone pour préserver le geste utilisateur (clic) sur Safari/iOS */
+      startWithVoices(immediateVoices);
+    } else {
+      waitVoices(synth).then((v) => startWithVoices(v));
+    }
   });
 }
 
@@ -253,6 +327,7 @@ export function startSpeechRecognition({
 let sharedAudioCtx = null;
 
 export function unlockAudio() {
+  unlockSpeechSynthesis();
   try {
     const Ctor = getAudioContextCtor();
     if (!Ctor) return;
@@ -374,7 +449,6 @@ export function startWavRecorder({
     let lastVoiceAt = null;
     let noiseSum = 0;
     let noiseCount = 0;
-    /* Calibration plafonnée : parler dès la 1ère ms ne bloque plus la détection ! */
     let threshold = 0.018;
 
     source = ctx.createMediaStreamSource(stream);
@@ -390,6 +464,10 @@ export function startWavRecorder({
         gain.disconnect();
       } catch {}
       stream && stream.getTracks().forEach((t) => t.stop());
+      /* Libère la session audio micro pour que le haut-parleur retrouve tout son volume sur mobile/iOS */
+      try {
+        if (ctx && ctx.state === "running") ctx.suspend().catch(() => {});
+      } catch {}
     };
 
     let noSpeechTimer = null;
@@ -477,26 +555,33 @@ export function startWavRecorder({
 }
 
 let activeAudioEl = null;
+let activeBlobUrl = null;
 
 export function playWavBase64(wavBase64) {
   return new Promise((resolve) => {
     if (!wavBase64) return resolve(false);
     try {
-      if (activeAudioEl) {
-        activeAudioEl.pause();
-        activeAudioEl = null;
-      }
-      const audio = new Audio(`data:audio/wav;base64,${wavBase64}`);
+      stopAudioPlayback();
+      const binary = atob(wavBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "audio/wav" });
+      const url = URL.createObjectURL(blob);
+      activeBlobUrl = url;
+      const audio = new Audio(url);
+      audio.volume = 1;
       activeAudioEl = audio;
-      audio.onended = () => {
+      const done = (ok) => {
         if (activeAudioEl === audio) activeAudioEl = null;
-        resolve(true);
+        if (activeBlobUrl === url) {
+          URL.revokeObjectURL(url);
+          activeBlobUrl = null;
+        }
+        resolve(ok);
       };
-      audio.onerror = () => {
-        if (activeAudioEl === audio) activeAudioEl = null;
-        resolve(false);
-      };
-      audio.play().catch(() => resolve(false));
+      audio.onended = () => done(true);
+      audio.onerror = () => done(false);
+      audio.play().catch(() => done(false));
     } catch {
       resolve(false);
     }
@@ -508,6 +593,10 @@ export function stopAudioPlayback() {
     if (activeAudioEl) {
       activeAudioEl.pause();
       activeAudioEl = null;
+    }
+    if (activeBlobUrl) {
+      URL.revokeObjectURL(activeBlobUrl);
+      activeBlobUrl = null;
     }
   } catch {}
 }
