@@ -5,6 +5,8 @@ import { shuffleExercise, SKILLS, markActivity } from "../pedagogy.js";
 import { UNITS } from "../units.js";
 import { canSpeak, speak, cancelSpeech } from "../speech.js";
 import SkillRadar from "../components/SkillRadar.jsx";
+import Trajectory from "../components/Trajectory.jsx";
+import { practicePace } from "../trajectory.js";
 
 export const TOPIC_LABELS = {
   tense: "Temps verbaux",
@@ -164,7 +166,7 @@ function SectionResult({ section, log, summary, onDone }) {
   );
 }
 
-function Result({ result, onClose, goTab }) {
+function Result({ result, onClose, goTab, state, today }) {
   const rows = SKILLS.map((k) => ({ ...k, level: result.skills[k.key] }));
   const topics = Object.entries(result.weakTopics || {}).sort((a, b) => b[1] - a[1]).slice(0, 4);
   const units = UNITS.map((u) => ({ u, score: u.topics.reduce((a, t) => a + ((result.weakTopics || {})[t] || 0), 0) }))
@@ -219,6 +221,10 @@ function Result({ result, onClose, goTab }) {
           ) : null}
         </div>
       ) : null}
+      <section className="ag-sec">
+        <h2>Ta trajectoire vers {state.settings.targetLevel || "B2"}</h2>
+        <Trajectory level={result.level} target={state.settings.targetLevel || "B2"} doneHours={0} pace={practicePace(state.profile, today)} goal={state.settings.dailyGoalMin || 15} today={today} />
+      </section>
       <div className="ag-row" style={{ marginTop: 14 }}>
         <button className="ag-btn" onClick={() => { onClose(); goTab("path"); }}>
           Voir mon parcours
@@ -272,7 +278,7 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
     );
   }
   if (mode === "result" && last) {
-    return <Result result={last} onClose={onClose} goTab={goTab} />;
+    return <Result result={last} onClose={onClose} goTab={goTab} state={state} today={today} />;
   }
 
   const parts = [

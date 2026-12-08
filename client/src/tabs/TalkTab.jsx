@@ -28,6 +28,7 @@ import { rankScenarios, scenarioModule, scenarioTheme } from "../scenarios.js";
 import { UNITS, buildPath, buildDailyPlan, missionModule, markDay } from "../units.js";
 import Diagnostic from "./DiagnosticTab.jsx";
 import ListeningDaily from "./ListeningDaily.jsx";
+import DayRecap from "./DayRecap.jsx";
 import Shadow from "../components/Shadow.jsx";
 import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
 import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS } from "../weakness.js";
@@ -107,6 +108,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     else if (l.type === "story") startStory();
     else if (l.type === "drills") startStory("drills");
     else if (l.type === "listen") setView("listen");
+    else if (l.type === "recap") setView("recap");
     else if (l.type === "diag") {
       setDiagStart("hub");
       setView("diag");
@@ -452,6 +454,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
               structureKeys,
               gapWords: gaps.map((g) => g.better),
               priorities: (analysis.priorities || []).slice(0, 3).map((x) => x.titleFr),
+              strengths: (analysis.strengths || []).filter((x) => typeof x === "string").slice(0, 3),
             },
           ].slice(-150);
           let profile = updateLevelEvidence(prev.profile, analysis.level, sessionId, wordCount, updatedErrors, updatedSessions, analysis.pillars, today);
@@ -860,6 +863,24 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     );
   }
 
+  if (view === "recap") {
+    return (
+      <DayRecap
+        state={state}
+        today={today}
+        onClose={() => setView("home")}
+        onOpenUnit={(id) => openUnit(id, null)}
+        onAction={(id) => {
+          setView("home");
+          if (id === "review") goTab("review");
+          else if (id === "drills") startStory("drills");
+          else if (id === "listen") setView("listen");
+          else startSession();
+        }}
+      />
+    );
+  }
+
   if (view === "listen") {
     return <ListeningDaily state={state} persist={persist} today={today} onClose={() => setView("home")} />;
   }
@@ -970,9 +991,20 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             </button>
           ))}
         </div>
-        <button className="ag-btn" style={{ width: "100%", marginTop: 8 }} disabled={!next} onClick={() => runStep(next)}>
-          {next ? `Continuer : ${next.title}` : "Plan du jour terminé"}
-        </button>
+        {next && !next.optional ? (
+          <button className="ag-btn" style={{ width: "100%", marginTop: 8 }} onClick={() => runStep(next)}>
+            Continuer : {next.title}
+          </button>
+        ) : (
+          <button className="ag-btn" style={{ width: "100%", marginTop: 8 }} onClick={() => setView("recap")}>
+            Plan terminé : voir mon bilan du jour
+          </button>
+        )}
+        {(next && !next.optional) && plan.doneCount > 0 ? (
+          <button className="ag-linkbtn" style={{ marginTop: 6 }} onClick={() => setView("recap")}>
+            Voir mon bilan du jour
+          </button>
+        ) : null}
       </div>
 
       {weak.top.length ? (

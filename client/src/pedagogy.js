@@ -924,6 +924,22 @@ function normalizeLearning(raw) {
         if (e && typeof e === "object") out.dayLog[d] = { review: !!e.review, learn: !!e.learn, speak: !!e.speak, story: !!e.story, listen: !!e.listen };
       });
   }
+  if (raw.dayStats && typeof raw.dayStats === "object") {
+    out.dayStats = {};
+    Object.keys(raw.dayStats)
+      .filter(isISO)
+      .sort()
+      .slice(-60)
+      .forEach((d) => {
+        const e = raw.dayStats[d];
+        if (!e || typeof e !== "object") return;
+        const clean = {};
+        Object.keys(e).forEach((k) => {
+          if (isNum(e[k])) clean[k] = e[k];
+        });
+        out.dayStats[d] = clean;
+      });
+  }
   return out;
 }
 
@@ -966,6 +982,7 @@ export function validateImportedState(raw, fallbackProfile, today = toLocalISO()
       ...(Array.isArray(s.structureKeys) ? { structureKeys: s.structureKeys.filter((k) => typeof k === "string").slice(0, 3) } : {}),
       ...(Array.isArray(s.gapWords) ? { gapWords: s.gapWords.filter((k) => typeof k === "string").slice(0, 5) } : {}),
       ...(Array.isArray(s.priorities) ? { priorities: s.priorities.filter((k) => typeof k === "string").slice(0, 3) } : {}),
+      ...(Array.isArray(s.strengths) ? { strengths: s.strengths.filter((k) => typeof k === "string").slice(0, 3) } : {}),
     }))
     .slice(-150);
 

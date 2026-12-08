@@ -541,3 +541,51 @@ test("plan du jour : écoute incluse, atelier proposé quand il y a des faibless
   assert.ok(plan.steps.some((s) => s.id === "drills" && s.optional));
   assert.match(plan.steps.find((s) => s.id === "learn").detail, /phrases courtes/);
 });
+
+import { projectLevels, estimateWeeks, buildDayRecap, recapToText, practicePace, CUMULATIVE_HOURS } from "../client/src/trajectory.js";
+
+test("trajectoire : heures par palier selon les repères Cambridge, déduction des heures faites, dates", () => {
+  const t = projectLevels({ level: "B1", target: "B2", doneHours: 0, minutesPerDay: 30, today: "2026-12-08" });
+  assert.deepEqual(t.steps.map((s) => s.level), ["B1+", "B2"]);
+  assert.equal(t.steps[1].hours, CUMULATIVE_HOURS.B2 - CUMULATIVE_HOURS.B1);
+  assert.ok(t.steps[0].date < t.steps[1].date);
+  const faster = projectLevels({ level: "B1", target: "B2", doneHours: 0, minutesPerDay: 60, today: "2026-12-08" });
+  assert.ok(faster.steps[1].date < t.steps[1].date);
+  const done = projectLevels({ level: "B1", target: "B2", doneHours: 20, minutesPerDay: 30, today: "2026-12-08" });
+  assert.equal(done.steps[1].hours, t.steps[1].hours - 20);
+  assert.equal(projectLevels({ level: "B2", target: "B2", minutesPerDay: 30, today: "2026-12-08" }).steps.length, 0);
+});
+
+test("délai estimé d'une faiblesse : plus de séances par semaine, délai plus court, plancher pour la grammaire", () => {
+  assert.ok(estimateWeeks({ kind: "structure" }, 1) > estimateWeeks({ kind: "structure" }, 4));
+  assert.equal(estimateWeeks({ kind: "grammar" }, 10), 4);
+});
+
+test("bilan du jour : activité, progrès mesurés, points groupés par domaine, demain, texte", () => {
+  const today = "2026-12-08";
+  const st = P.buildInitialState(today);
+  st.settings.targetLevel = "B2";
+  st.profile.level = "B1";
+  st.profile.activeSecondsByDay = { [today]: 1200, "2026-12-07": 900 };
+  st.profile.learning.dayStats = { [today]: { reviews: 6, reviewsOk: 4 } };
+  const at = (d, h) => new Date(`${d}T${h}:00:00`).toISOString();
+  st.sessions = [
+    { id: "a", date: at("2026-12-06", "10"), wordCount: 80, spokenMs: 60000, analysisFailed: false, structureKeys: ["short_sentences"], metrics: { avgTurnWords: 12, linkersPer100: 1 } },
+    { id: "b", date: at(today, "10"), wordCount: 150, spokenMs: 120000, analysisFailed: false, structureKeys: ["missing_connectors"], metrics: { avgTurnWords: 25, linkersPer100: 1 }, gapWords: ["workload"], strengths: ["Bonne amorce : « I think that »."], errorCount: 2 },
+  ];
+  const r = buildDayRecap(st, today);
+  assert.equal(r.active, true);
+  assert.equal(r.minutes, 20);
+  assert.equal(r.words, 150);
+  assert.ok(r.done.some((d) => d.includes("6 cartes")));
+  assert.ok(r.gains.some((g) => g.startsWith("Longueur des réponses")));
+  assert.deepEqual(r.fixed, ["short_sentences"]);
+  assert.ok(r.groups.length >= 1 && r.groups[0].items[0].weeks >= 3);
+  assert.equal(r.trajectory.steps[r.trajectory.steps.length - 1].level, "B2");
+  assert.ok(r.plan.length >= 2);
+  assert.ok(r.closing.length > 20);
+  const txt = recapToText(r);
+  assert.match(txt, /À améliorer/);
+  assert.match(txt, /Demain/);
+  assert.equal(practicePace(st.profile, today), 18);
+});

@@ -219,6 +219,7 @@ export default function App() {
             onRetest={() => startAction({ type: "diag" })}
             onOpenUnit={(id) => openUnit(id, null)}
             goTab={goTab}
+            onRecap={() => startAction({ type: "recap" })}
           />
         )}
         {tab === "settings" && <SettingsTab state={state} persist={persist} today={today} />}

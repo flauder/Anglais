@@ -31,3 +31,5 @@ Le bilan est un test adaptatif de 18 questions par partie : précision d'environ
 Sur iPhone, la reconnaissance vocale native n'existe pas : l'app enregistre le micro puis Gemini transcrit (un appel de plus par réponse).
 
 Les mesures de la parole sont calculées sur la transcription : les repères B2 sont des ordres de grandeur, pas des normes officielles. Les mots français prononcés ne sont détectés que si la reconnaissance vocale les transcrit tels quels.
+
+Bilan du jour : ce qui a été fait, ce qui progresse (mesuré), les points à améliorer classés par domaine avec un délai estimé, la trajectoire palier par palier vers le niveau visé (repères Cambridge English : environ 200 heures d'apprentissage guidé par niveau) et le plan du lendemain.

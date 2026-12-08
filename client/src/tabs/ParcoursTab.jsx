@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { markActivity, shuffleExercise, updateCourseProgress, buildWordCard, wordCardId, normText } from "../pedagogy.js";
-import { STAGES, UNITS, ALL_LESSONS, lessonById, buildPath, unitProgress, nextUnitAction, markDay } from "../units.js";
+import { STAGES, UNITS, ALL_LESSONS, lessonById, buildPath, unitProgress, nextUnitAction, markDay, bumpDay } from "../units.js";
 import { canSpeak, speak, cancelSpeech } from "../speech.js";
 import { buildWeaknessProfile, unitBoost, unitReason } from "../weakness.js";
 
@@ -127,10 +127,10 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
   function finishQuiz(lessonId, pct) {
     persist((prev) => ({
       ...prev,
-      profile: markDay(
-        { ...markActivity(prev.profile, today), courseProgress: updateCourseProgress(prev.profile.courseProgress, lessonId, pct, today) },
-        "learn",
-        today
+      profile: bumpDay(
+        markDay({ ...markActivity(prev.profile, today), courseProgress: updateCourseProgress(prev.profile.courseProgress, lessonId, pct, today) }, "learn", today),
+        today,
+        { lessons: 1, lessonsPassed: pct >= 80 ? 1 : 0 }
       ),
     }));
   }

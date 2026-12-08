@@ -147,7 +147,7 @@ function Sparkline({ values }) {
   );
 }
 
-export default function ProgressTab({ state, today, streak, curriculum, nextMilestone, onRetest, onOpenUnit, goTab }) {
+export default function ProgressTab({ state, today, streak, curriculum, nextMilestone, onRetest, onOpenUnit, goTab, onRecap }) {
   const profile = state.profile;
   const target = state.settings.targetLevel || "B2";
   const [showAll, setShowAll] = useState(false);
@@ -192,6 +192,11 @@ export default function ProgressTab({ state, today, streak, curriculum, nextMile
 
   return (
     <div>
+      <button className="ag-reco" style={{ marginTop: 14 }} onClick={onRecap}>
+        <span className="k">Bilan</span>
+        <span className="t">Ton bilan du jour et ta trajectoire</span>
+        <span className="m">ouvrir</span>
+      </button>
       <WeaknessPanel state={state} onOpenUnit={onOpenUnit} goTab={goTab} />
       <div className="ag-kicker" style={{ marginTop: 14 }}>
         Ton niveau estimé

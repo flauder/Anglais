@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { generateListening } from "../gemini.js";
 import { canSpeak, speak, cancelSpeech } from "../speech.js";
 import { markActivity, recordListening, buildWordCard, wordCardId, normText } from "../pedagogy.js";
-import { markDay } from "../units.js";
+import { markDay, bumpDay } from "../units.js";
 
 const splitSentences = (t) => String(t || "").match(/[^.!?]+[.!?]+["')]*|[^.!?]+$/g)?.map((x) => x.trim()).filter(Boolean) || [];
 
@@ -92,7 +92,7 @@ export default function ListeningDaily({ state, persist, today, onClose }) {
     const score = correct / ex.questions.length;
     persist((prev) => ({
       ...prev,
-      profile: markDay({ ...markActivity(prev.profile, today), listening: recordListening(prev.profile.listening, score, today) }, "listen", today),
+      profile: bumpDay(markDay({ ...markActivity(prev.profile, today), listening: recordListening(prev.profile.listening, score, today) }, "listen", today), today, { listenN: 1, listenScore: score }),
     }));
     stop();
     setPhase("review");

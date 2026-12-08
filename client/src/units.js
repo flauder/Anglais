@@ -385,6 +385,21 @@ export function markDay(profile, key, today) {
   return { ...profile, learning: { ...learning, dayLog: trimmed } };
 }
 
+/* Compteurs du jour (révisions, leçons, écoute) pour le bilan quotidien. */
+export function bumpDay(profile, today, patch) {
+  const learning = profile.learning || { vocabAdded: {}, dayLog: {} };
+  const stats = { ...(learning.dayStats || {}) };
+  const cur = { ...(stats[today] || {}) };
+  Object.entries(patch).forEach(([k, v]) => {
+    cur[k] = Math.round(((cur[k] || 0) + v) * 100) / 100;
+  });
+  stats[today] = cur;
+  const dates = Object.keys(stats).sort().slice(-60);
+  const trimmed = {};
+  dates.forEach((d) => (trimmed[d] = stats[d]));
+  return { ...profile, learning: { ...learning, dayStats: trimmed } };
+}
+
 export function buildDailyPlan({ dueCount, path, learning, today, hasBaseline, reason = null, hasWeakness = false }) {
   const log = ((learning || {}).dayLog || {})[today] || {};
   const cur = path.current;

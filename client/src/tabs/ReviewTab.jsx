@@ -1,4 +1,4 @@
-import { markDay } from "../units.js";
+import { markDay, bumpDay } from "../units.js";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   CATEGORIES,
@@ -297,7 +297,7 @@ export default function ReviewTab({ state, persist, today }) {
   const judgeError = (success) =>
     persist((prev) => ({
       ...prev,
-      profile: markDay(markActivity(prev.profile, today), "review", today),
+      profile: bumpDay(markDay(markActivity(prev.profile, today), "review", today), today, { reviews: 1, reviewsOk: success ? 1 : 0 }),
       errors: prev.errors.map((it) => (it.id === card.id ? applySpacedReview(it, success, today) : it)),
     }));
 
@@ -305,7 +305,7 @@ export default function ReviewTab({ state, persist, today }) {
     persist((prev) => ({
       ...prev,
       profile: {
-        ...markDay(markActivity(prev.profile, today), "review", today),
+        ...bumpDay(markDay(markActivity(prev.profile, today), "review", today), today, { reviews: 1, reviewsOk: success ? 1 : 0 }),
         vocabCards: (prev.profile.vocabCards || []).map((it) => (it.id === vCard.id ? applySpacedReview(it, success, today) : it)),
       },
     }));
