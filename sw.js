@@ -1,6 +1,6 @@
 /* Service worker AGAIN V14 : réseau d'abord, cache en secours. L'app s'ouvre hors ligne,
    mais reste toujours à jour dès qu'une connexion existe. Les appels externes (Gemini, GitHub) ne sont jamais interceptés. */
-const CACHE = "again-v14.1";
+const CACHE = "again-v14";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

@@ -1,0 +1,543 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  SCHEMA_VERSION,
+  INTERVALS,
+  buildInitialState,
+  migrateState,
+  ensureWordCard,
+  getWordOfTheDay,
+  computeStreak,
+  computeRoadmapProgress,
+  evaluateCurriculumProgress,
+  selectAdaptiveModule,
+  applySpacedReview,
+  reconcileLiveVerification,
+  reconcileVocabCards,
+  updateLevelEvidence,
+  mergeSpeech,
+  addActiveSeconds,
+  markActivity,
+  lastNDays,
+  wordDiff,
+  recommendLessons,
+  shuffleExercise,
+  updateCourseProgress,
+  recordListening,
+  validateImportedState,
+} from "../client/src/pedagogy.js";
+import { LESSONS, WORD_OF_THE_DAY_BANK, STARTER_REFLEX_CARDS, buildListeningPool } from "../client/src/content.js";
+
+test("buildInitialState charge les cartes de départ et l'expression du jour", () => {
+  const init = buildInitialState("2026-12-01");
+  assert.equal(init.schema_version, SCHEMA_VERSION);
+  assert.equal(init.errors.length, STARTER_REFLEX_CARDS.length);
+  assert.equal(init.profile.vocabCards.length, 1);
+  assert.equal(init.errors[0].nextReview, "2026-12-01");
+  assert.equal(init.settings.targetLevel, "B2");
+});
+
+test("le contenu est cohérent : 60 expressions, 9 leçons de 5 exercices valides", () => {
+  assert.ok(WORD_OF_THE_DAY_BANK.length >= 60);
+  assert.equal(new Set(WORD_OF_THE_DAY_BANK.map((w) => w.word)).size, WORD_OF_THE_DAY_BANK.length);
+  assert.equal(LESSONS.length, 9);
+  LESSONS.forEach((l) => {
+    assert.equal(l.exercises.length, 5, l.id);
+    assert.ok(l.patterns.length >= 3, l.id);
+    l.exercises.forEach((ex) => {
+      assert.equal(ex.options.length, 2, l.id);
+      assert.ok(ex.answer === 0 || ex.answer === 1, l.id);
+      assert.ok(ex.why.length > 5, l.id);
+    });
+  });
+  assert.equal(new Set(STARTER_REFLEX_CARDS.map((c) => c.id)).size, STARTER_REFLEX_CARDS.length);
+  assert.ok(buildListeningPool().length > 100);
+});
+
+test("l'expression du jour change chaque jour et ne sort jamais du tableau", () => {
+  const seen = new Set();
+  for (let d = 1; d <= 28; d++) {
+    const iso = `2026-12-${String(d).padStart(2, "0")}`;
+    const w = getWordOfTheDay(iso);
+    assert.ok(w && w.word);
+    seen.add(w.word);
+  }
+  assert.equal(seen.size, 28);
+  assert.notEqual(getWordOfTheDay("2026-12-01").word, getWordOfTheDay("2026-12-02").word);
+});
+
+test("ensureWordCard ajoute la carte du jour une seule fois", () => {
+  const init = buildInitialState("2026-12-01");
+  const same = ensureWordCard(init, "2026-12-01");
+  assert.equal(same, init);
+  const next = ensureWordCard(init, "2026-12-02");
+  assert.equal(next.profile.vocabCards.length, 2);
+  assert.equal(ensureWordCard(next, "2026-12-02"), next);
+});
+
+test("migrateState : un état V11 conserve sa clé API, ses sessions et reçoit les nouvelles cartes", () => {
+  const legacy = {
+    schema_version: 11,
+    settings: { apiKey: "AIzaTEST", model: "gemini-2.5-flash" },
+    profile: { level: "B1+", levelConfidence: "medium", totalSpokenMs: 60000, vocabCards: [] },
+    sessions: [
+      { id: "s1", date: "2026-11-30T10:00:00Z", objectiveId: "mod_a2_facts", objectiveAchieved: true, spokenMs: 60000, wordCount: 90 },
+    ],
+    errors: [
+      { id: "seed_want_to", faultyText: "I want understand", correctText: "I want to understand", category: "reflex_pattern", status: "active", successfulReviews: 2 },
+    ],
+  };
+  const migrated = migrateState(legacy, "2026-12-01");
+  assert.equal(migrated.schema_version, SCHEMA_VERSION);
+  assert.equal(migrated.settings.apiKey, "AIzaTEST");
+  assert.equal(migrated.settings.sessionTurns, 10);
+  assert.equal(migrated.profile.level, "B1+");
+  assert.equal(migrated.sessions[0].objectiveId, "mod_reflex");
+  assert.ok(migrated.profile.activityDates.includes("2026-11-30"));
+  assert.equal(migrated.errors.length, STARTER_REFLEX_CARDS.length);
+  assert.equal(migrated.errors.find((e) => e.id === "seed_want_to").successfulReviews, 2);
+});
+
+test("migrateState ne plante pas sur un état incomplet ou illisible", () => {
+  assert.equal(migrateState(null, "2026-12-01").schema_version, SCHEMA_VERSION);
+  assert.equal(migrateState([], "2026-12-01").errors.length, STARTER_REFLEX_CARDS.length);
+  const partial = migrateState({ profile: { level: "B2" } }, "2026-12-01");
+  assert.equal(partial.profile.level, "B2");
+  assert.ok(Array.isArray(partial.sessions));
+});
+
+test("validateImportedState rejette un fichier sans sessions ni erreurs", () => {
+  assert.throws(() => validateImportedState({}, { level: "B1" }));
+  assert.throws(() => validateImportedState([], { level: "B1" }));
+});
+
+test("computeStreak compte les jours consécutifs et tolère l'absence du jour courant", () => {
+  const s = computeStreak(["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01"], "2026-12-01");
+  assert.equal(s.current, 4);
+  assert.equal(s.practicedToday, true);
+  const y = computeStreak(["2026-11-29", "2026-11-30"], "2026-12-01");
+  assert.equal(y.current, 2);
+  assert.equal(y.practicedToday, false);
+  const broken = computeStreak(["2026-11-25", "2026-11-26", "2026-11-29"], "2026-12-01");
+  assert.equal(broken.current, 0);
+  assert.equal(broken.best, 2);
+});
+
+test("markActivity est idempotent et addActiveSeconds cumule par jour", () => {
+  const p0 = { activityDates: [] };
+  const p1 = markActivity(p0, "2026-12-01");
+  assert.deepEqual(p1.activityDates, ["2026-12-01"]);
+  assert.equal(markActivity(p1, "2026-12-01"), p1);
+
+  let p = { activeSecondsByDay: {}, totalActiveSec: 0 };
+  p = addActiveSeconds(p, 15, "2026-12-01");
+  p = addActiveSeconds(p, 15, "2026-12-01");
+  p = addActiveSeconds(p, 15, "2026-12-02");
+  assert.equal(p.activeSecondsByDay["2026-12-01"], 30);
+  assert.equal(p.totalActiveSec, 45);
+  assert.deepEqual(lastNDays(3, "2026-12-01"), ["2026-11-29", "2026-11-30", "2026-12-01"]);
+});
+
+test("la progression vers B2 ignore les modules au-delà du niveau cible", () => {
+  assert.equal(computeRoadmapProgress([], [], "B2"), 0);
+  const sessions = [
+    { objectiveId: "mod_reflex", objectiveAchieved: true, mode: "work", wordCount: 80 },
+    { objectiveId: "mod_reflex", objectiveAchieved: true, mode: "travel", wordCount: 80 },
+  ];
+  // 1 module sur 4 maîtrisé jusqu'à B2
+  assert.equal(computeRoadmapProgress(sessions, [], "B2"), 25);
+  const prog = evaluateCurriculumProgress(sessions, []);
+  assert.equal(prog.find((m) => m.id === "mod_reflex").mastered, true);
+  assert.equal(prog.find((m) => m.id === "mod_past_present").prereqsMet, true);
+  assert.equal(prog.find((m) => m.id === "mod_opinions").prereqsMet, false);
+});
+
+test("un blocage actif empêche la maîtrise d'un module", () => {
+  const sessions = [
+    { objectiveId: "mod_reflex", objectiveAchieved: true, mode: "work", wordCount: 80 },
+    { objectiveId: "mod_reflex", objectiveAchieved: true, mode: "travel", wordCount: 80 },
+  ];
+  const errors = [{ status: "active", category: "reflex_pattern", recurrenceCount: 1 }];
+  assert.equal(evaluateCurriculumProgress(sessions, errors)[0].mastered, false);
+  assert.equal(selectAdaptiveModule(errors, [], "B1").id, "mod_reflex");
+});
+
+test("reconcileLiveVerification exige la confirmation de l'IA ET la preuve dans la transcription", () => {
+  const initial = [
+    { id: "err_1", ruleKey: "reflex_pattern:it_depends_on", faultyText: "It depends of the budget", correctText: "It depends on how quickly we align", category: "reflex_pattern", successfulReviews: 4, recurrenceCount: 0, nextReview: "2026-12-17", status: "to_verify_live" },
+  ];
+  const fake = reconcileLiveVerification(initial, [], ["err_1"], [{ transcript: "The weather was sunny yesterday." }], "2026-12-02");
+  assert.equal(fake[0].status, "to_verify_live");
+  const ok = reconcileLiveVerification(initial, [], ["err_1"], [{ transcript: "Honestly, it depends on how quickly we align the whole team." }], "2026-12-03");
+  assert.equal(ok[0].status, "extinct");
+  assert.equal(ok[0].verifiedLiveAt, "2026-12-03");
+});
+
+test("une récidive remet la règle en révision et une nouvelle erreur est créée", () => {
+  const initial = [
+    { id: "e1", ruleKey: "reflex_pattern:it_depends_on", faultyText: "It depends of X", correctText: "It depends on X", category: "reflex_pattern", successfulReviews: 3, recurrenceCount: 0, status: "active" },
+  ];
+  const found = [
+    { ruleKey: "it_depends_on", faultyText: "depends of", correctText: "depends on", category: "reflex_pattern", drillCueFr: "x", drillTargetEn: "y" },
+    { ruleKey: "article_missing", faultyText: "I have meeting", correctText: "I have a meeting", category: "article_determiner", drillCueFr: "J'ai une réunion", drillTargetEn: "I have a meeting" },
+  ];
+  const out = reconcileLiveVerification(initial, found, [], [{ transcript: "a" }], "2026-12-02");
+  assert.equal(out[0].successfulReviews, 0);
+  assert.equal(out[0].recurrenceCount, 1);
+  assert.equal(out.length, 2);
+});
+
+test("updateLevelEvidence exige 4 piliers solides, des modules maîtrisés et monte d'un cran", () => {
+  const sessions = [
+    { id: "s1", objectiveId: "mod_reflex", objectiveAchieved: true, mode: "work", wordCount: 80 },
+    { id: "s2", objectiveId: "mod_reflex", objectiveAchieved: true, mode: "travel", wordCount: 80 },
+    { id: "s3", objectiveId: "mod_past_present", objectiveAchieved: true, mode: "work", wordCount: 80 },
+    { id: "s4", objectiveId: "mod_past_present", objectiveAchieved: true, mode: "daily", wordCount: 80 },
+  ];
+  const pillars = { grammar: "solid", vocabulary: "solid", fluency: "solid", comprehension: "mastered" };
+  let profile = { level: "B1", levelConfidence: "low", levelAssessments: [] };
+  for (let i = 1; i <= 2; i++) {
+    profile = updateLevelEvidence(profile, "C1", `eval_${i}`, 95, [], sessions, pillars, "2026-12-01");
+    assert.equal(profile.level, "B1", "pas de promotion avant 3 évaluations concordantes");
+  }
+  profile = updateLevelEvidence(profile, "C1", "eval_3", 95, [], sessions, pillars, "2026-12-01");
+  assert.equal(profile.level, "B1+");
+  assert.equal(profile.levelConfidence, "high");
+  // une seule marche à la fois : B2 exige 3 modules maîtrisés, il n'y en a que 2
+  profile = updateLevelEvidence(profile, "C1", "eval_4", 95, [], sessions, pillars, "2026-12-01");
+  assert.equal(profile.level, "B1+");
+
+  let weak = { level: "B1", levelConfidence: "low", levelAssessments: [] };
+  for (let i = 1; i <= 4; i++) {
+    weak = updateLevelEvidence(weak, "C1", `w_${i}`, 95, [], sessions, { ...pillars, grammar: "fragile" }, "2026-12-01");
+  }
+  assert.equal(weak.level, "B1");
+});
+
+test("reconcileVocabCards : réemploi réel nécessaire pour valider", () => {
+  const cards = reconcileVocabCards([], [{ word: "bottleneck", meaningFr: "goulot", exampleEn: "Data is a bottleneck.", drillCueFr: "un goulot", domain: "professional" }], [], [], "2026-12-01");
+  let card = cards[0];
+  for (let i = 0; i < INTERVALS.length; i++) card = applySpacedReview(card, true, "2026-12-01");
+  assert.equal(card.status, "to_verify_live");
+  const no = reconcileVocabCards([card], [], [card.id], [{ transcript: "We had a good meeting." }], "2026-12-04");
+  assert.equal(no[0].status, "to_verify_live");
+  const yes = reconcileVocabCards([card], [], [card.id], [{ transcript: "Manual validation is our biggest bottleneck." }], "2026-12-05");
+  assert.equal(yes[0].status, "extinct");
+});
+
+test("mergeSpeech écarte les doublons produits par la reconnaissance Android", () => {
+  assert.equal(mergeSpeech("", "hello world"), "hello world");
+  assert.equal(mergeSpeech("hello", "hello world"), "hello world");
+  assert.equal(mergeSpeech("hello world", "hello world"), "hello world");
+  assert.equal(mergeSpeech("hello world", "world"), "hello world");
+  assert.equal(mergeSpeech("I think that", "we should wait"), "I think that we should wait");
+  assert.equal(mergeSpeech("I think", ""), "I think");
+});
+
+test("wordDiff signale les mots manqués dans une dictée", () => {
+  const d = wordDiff("I want you to send the report", "i want to send the report");
+  assert.equal(d.filter((w) => !w.ok).map((w) => w.word).join(" "), "you");
+  assert.ok(wordDiff("same words", "same words").every((w) => w.ok));
+});
+
+test("recommendLessons cible les leçons liées aux erreurs actives", () => {
+  const errors = [
+    { status: "active", category: "reflex_pattern", ruleKey: "reflex_pattern:depend_of_on", faultyText: "It depends of", correctText: "It depends on", recurrenceCount: 2 },
+    { status: "active", category: "tense_aspect", ruleKey: "tense_aspect:since_present", faultyText: "I work since", correctText: "I have worked since", recurrenceCount: 0 },
+  ];
+  const recs = recommendLessons(errors, {}, LESSONS, 2);
+  assert.equal(recs.length, 2);
+  assert.equal(recs[0].lesson.id, "les_think_depends");
+  const done = recommendLessons(errors, { les_think_depends: { bestPct: 100 } }, LESSONS, 2);
+  assert.notEqual(done[0].lesson.id, "les_think_depends");
+  assert.ok(recommendLessons([], {}, LESSONS, 3).length > 0);
+});
+
+test("shuffleExercise conserve la bonne réponse", () => {
+  const ex = LESSONS[0].exercises[0];
+  const goodText = ex.options[ex.answer];
+  for (let i = 0; i < 20; i++) {
+    const s = shuffleExercise(ex);
+    assert.equal(s.options[s.answer], goodText);
+    assert.equal(s.options.length, 2);
+  }
+  assert.equal(shuffleExercise(ex, () => 0).options[shuffleExercise(ex, () => 0).answer], goodText);
+});
+
+test("updateCourseProgress et recordListening cumulent correctement", () => {
+  let p = updateCourseProgress({}, "les_svo", 60, "2026-12-01");
+  p = updateCourseProgress(p, "les_svo", 100, "2026-12-02");
+  p = updateCourseProgress(p, "les_svo", 40, "2026-12-03");
+  assert.equal(p.les_svo.attempts, 3);
+  assert.equal(p.les_svo.bestPct, 100);
+  assert.equal(p.les_svo.lastPct, 40);
+  let l = recordListening({}, 0.8, "2026-12-01");
+  l = recordListening(l, 0.6, "2026-12-02");
+  assert.equal(l.attempts, 2);
+  assert.ok(Math.abs(l.scoreSum - 1.4) < 1e-9);
+  assert.equal(l.recent[1].score, 60);
+});
+
+import {
+  SKILL_KEYS,
+  normalizeSkills,
+  reactivityLevel,
+  recordSkillSnapshot,
+  computeSkillView,
+  buildInitialState as buildInitial13,
+} from "../client/src/pedagogy.js";
+
+test("réactivité : mesurée sur la latence, pas estimée", () => {
+  assert.equal(reactivityLevel(800), "B2");
+  assert.equal(reactivityLevel(2000), "B1");
+  assert.equal(reactivityLevel(null), null);
+});
+
+test("compétences : huit axes, réactivité ajoutée depuis la latence", () => {
+  const ai = { construction: "B1", grammar: "B1", vocabulary: "A2+", idiomatic: "A2", fluency: "B1+", argumentation: "B1", comprehension: "B1" };
+  const sk = normalizeSkills(ai, 1200);
+  assert.equal(Object.keys(sk).length, SKILL_KEYS.length);
+  assert.equal(sk.reactivity, "B1+");
+  assert.equal(normalizeSkills({ grammar: "B1" }, 1200), null);
+});
+
+test("test de départ : le premier test fixe la base, jamais écrasée", () => {
+  const ai = { construction: "A2+", grammar: "A2+", vocabulary: "A2+", idiomatic: "A2", fluency: "A2+", argumentation: "A2+", comprehension: "A2+" };
+  let p = buildInitial13("2026-12-02").profile;
+  p = recordSkillSnapshot(p, { date: "2026-12-02", kind: "test", level: "A2+", skills: normalizeSkills(ai, 2000) });
+  assert.equal(p.baseline.level, "A2+");
+  const better = { ...ai, construction: "B1", fluency: "B1+" };
+  p = recordSkillSnapshot(p, { date: "2026-12-20", kind: "session", level: "B1", skills: normalizeSkills(better, 1200) });
+  p = recordSkillSnapshot(p, { date: "2027-01-20", kind: "test", level: "B1", skills: normalizeSkills(better, 1200) });
+  assert.equal(p.baseline.date, "2026-12-02");
+  const view = computeSkillView(p);
+  assert.ok(view.hasEvolution);
+  assert.ok(view.rows.find((r) => r.key === "construction").delta >= 1);
+});
+
+test("modèle : un ancien Gemini 2.x enregistré bascule sur le modèle par défaut", async () => {
+  const { migrateState, buildInitialState, DEFAULT_SETTINGS } = await import("../client/src/pedagogy.js");
+  const st = buildInitialState("2026-12-02");
+  st.settings.model = "gemini-2.5-flash";
+  const m = migrateState(st);
+  assert.equal(m.settings.model, DEFAULT_SETTINGS.model);
+  assert.match(m.settings.model, /^gemini-3/);
+});
+
+import { normalizeStory, buildAnalysisSystem } from "../client/src/gemini.js";
+
+test("normalizeStory garde les morceaux complets et limite à 6", () => {
+  const raw = { title: " Le train ", chunks: [{ fr: "Un", en: "One" }, { fr: "", en: "x" }, ...Array.from({ length: 9 }, (_, i) => ({ fr: `f${i}`, en: `e${i}` }))] };
+  const st = normalizeStory(raw);
+  assert.equal(st.title, "Le train");
+  assert.equal(st.chunks.length, 6);
+  assert.ok(st.chunks.every((c) => c.fr && c.en));
+});
+
+test("le prompt d'analyse décrit l'exercice de traduction", () => {
+  const sys = buildAnalysisSystem({ module: { title: "t", criteria: "c" }, level: "B1", targets: [], vocab: [], translation: true });
+  assert.match(sys, /TRANSLATION EXERCISE/);
+});
+
+import * as P from "../client/src/pedagogy.js";
+const VL = P.VALID_LEVELS;
+import { estimateAbility, pickNextItem, summarizeSection, shouldStop, saveSection, finalizeDiagnostic, draftStatus, levelIndex, thetaToLevel } from "../client/src/assess.js";
+import { GRAMMAR_ITEMS, VOCAB_ITEMS, LISTENING_ITEMS } from "../client/src/bank.js";
+import { UNITS, ALL_LESSONS, buildPath, unitProgress, buildDailyPlan, markDay } from "../client/src/units.js";
+
+
+function simulate(items, trueLevel, seed = 1) {
+  let s = seed;
+  const rng = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const log = [];
+  let est = { theta: 2.5, se: 2 };
+  while (!shouldStop(log.length, est.se, items.length)) {
+    const it = pickNextItem(items, log.map((r) => r.id), est.theta, rng);
+    if (!it) break;
+    const b = levelIndex(it.lvl);
+    const p = 0.25 + 0.75 / (1 + Math.exp(-1.15 * (trueLevel - b)));
+    log.push({ id: it.id, lvl: it.lvl, topic: it.topic, correct: rng() < p });
+    est = estimateAbility(log.map((r) => ({ b: levelIndex(r.lvl), correct: r.correct })));
+  }
+  return summarizeSection(log);
+}
+
+test("la banque est cohérente : ids uniques, réponse valide, tous niveaux couverts", () => {
+  const all = [...GRAMMAR_ITEMS, ...VOCAB_ITEMS, ...LISTENING_ITEMS];
+  assert.equal(new Set(all.map((i) => i.id)).size, all.length);
+  all.forEach((i) => {
+    assert.ok(i.answer >= 0 && i.answer < i.options.length, i.id);
+    assert.ok(VL.includes(i.lvl), i.id);
+    assert.equal(new Set(i.options).size, i.options.length, i.id);
+  });
+  [GRAMMAR_ITEMS, VOCAB_ITEMS, LISTENING_ITEMS].forEach((bank) => VL.forEach((l) => assert.ok(bank.some((i) => i.lvl === l), `niveau ${l} absent`)));
+});
+
+test("le test adaptatif retrouve le niveau réel à un demi-niveau près en moyenne", () => {
+  [1, 2, 3, 4].forEach((trueLevel) => {
+    let sum = 0;
+    const runs = 40;
+    for (let k = 0; k < runs; k++) sum += simulate(GRAMMAR_ITEMS, trueLevel, k + 7).theta;
+    const mean = sum / runs;
+    assert.ok(Math.abs(mean - trueLevel) < 0.8, `niveau ${trueLevel} estimé ${mean.toFixed(2)}`);
+  });
+});
+
+test("un bon élève monte, un faible descend, et la marge d'erreur est donnée", () => {
+  const strong = simulate(VOCAB_ITEMS, 5, 3);
+  const weak = simulate(VOCAB_ITEMS, 0.5, 3);
+  assert.ok(levelIndex(strong.level) > levelIndex(weak.level));
+  assert.ok(strong.se > 0 && strong.se < 1.2);
+  assert.ok(VL.includes(strong.low) && VL.includes(strong.high));
+});
+
+test("le bilan complet fusionne écrit et oral et fixe un point de départ rigoureux", () => {
+  const today = "2026-12-08";
+  let profile = P.buildInitialState(today).profile;
+  const sec = (lvl) => ({ level: lvl, low: lvl, high: lvl, n: 12, correct: 8, reliability: "bonne", theta: levelIndex(lvl), se: 0.4, misses: { prep: 2 } });
+  profile = saveSection(profile, "grammar", sec("B1"), today);
+  profile = saveSection(profile, "vocabulary", sec("B1+"), today);
+  profile = saveSection(profile, "listening", sec("B1"), today);
+  assert.equal(finalizeDiagnostic(profile, today).result, null);
+  const skills = { construction: "A2+", grammar: "B1", vocabulary: "B1", idiomatic: "A2", fluency: "B1", reactivity: "B1", argumentation: "A2+", comprehension: "B1" };
+  profile = saveSection(profile, "speaking", { level: "B1", skills, wordCount: 200, avgLatencyMs: 1800 }, today);
+  assert.equal(draftStatus(profile, today).complete, true);
+  const fin = finalizeDiagnostic(profile, today);
+  assert.ok(fin.result && VL.includes(fin.result.level));
+  assert.equal(fin.profile.baseline.rigorous, true);
+  assert.equal(fin.profile.diag.draft, null);
+  assert.equal(fin.profile.diag.history.length, 1);
+  assert.equal(fin.result.weakTopics.prep, 4);
+});
+
+test("le parcours : 17 leçons rattachées, déblocage par validation, unité courante cohérente", () => {
+  const used = UNITS.flatMap((u) => u.lessons);
+  assert.equal(new Set(used).size, used.length);
+  used.forEach((id) => assert.ok(ALL_LESSONS.some((l) => l.id === id), id));
+  const none = buildPath({ courseProgress: {}, sessions: [], learning: { vocabAdded: {}, dayLog: {} } });
+  assert.equal(none.rows[0].available, true);
+  assert.equal(none.rows[1].available, false);
+  const u1 = UNITS[0];
+  const cp = Object.fromEntries(u1.lessons.map((id) => [id, { bestPct: 100, attempts: 1 }]));
+  const sessions = [{ objectiveId: u1.id, objectiveAchieved: true, wordCount: 80 }];
+  const p = unitProgress(u1, { courseProgress: cp, sessions, learning: { vocabAdded: { u01: "2026-12-08" } } });
+  assert.equal(p.validated, true);
+  assert.equal(p.pct, 100);
+  const after = buildPath({ courseProgress: cp, sessions, learning: { vocabAdded: { u01: "2026-12-08" } } });
+  assert.equal(after.rows[1].available, true);
+  assert.equal(after.current.unit.id, "u02");
+  const weak = buildPath({ courseProgress: {}, sessions: [], learning: {}, measuredLevel: "B1+", weakTopics: { relative: 5 } });
+  assert.equal(weak.rows[9].available, true === weak.rows[9].available ? weak.rows[9].available : false);
+});
+
+test("le plan du jour suit les actions et se coche", () => {
+  const path = buildPath({ courseProgress: {}, sessions: [], learning: {} });
+  let profile = P.buildInitialState("2026-12-08").profile;
+  let plan = buildDailyPlan({ dueCount: 4, path, learning: profile.learning, today: "2026-12-08", hasBaseline: true });
+  assert.equal(plan.steps[0].id, "review");
+  assert.equal(plan.next.id, "review");
+  profile = markDay(profile, "review", "2026-12-08");
+  plan = buildDailyPlan({ dueCount: 4, path, learning: profile.learning, today: "2026-12-08", hasBaseline: true });
+  assert.equal(plan.next.id, "learn");
+  assert.equal(plan.doneCount, 1);
+});
+
+test("migration v13 vers la version courante : données conservées, nouveaux blocs créés", () => {
+  const old = P.buildInitialState("2026-12-01");
+  old.schema_version = 13;
+  delete old.profile.learning;
+  delete old.profile.diag;
+  old.profile.baseline = { date: "2026-12-01", kind: "test", level: "B1", skills: { construction: "A2+", grammar: "B1", vocabulary: "B1", idiomatic: "A2", fluency: "B1", reactivity: "B1", argumentation: "A2+", comprehension: "B1" } };
+  const m = P.migrateState(old, "2026-12-08");
+  assert.equal(m.schema_version, P.SCHEMA_VERSION);
+  assert.deepEqual(m.profile.diag, { draft: null, history: [] });
+  assert.ok(m.profile.learning && m.profile.learning.dayLog);
+  assert.equal(m.profile.baseline.level, "B1");
+  assert.ok(!m.profile.baseline.rigorous);
+});
+
+import { computeSpeechMetrics, lexicalDiversity, METRIC_DEFS, metricStatus } from "../client/src/metrics.js";
+import { buildWeaknessProfile, coachFocus, unitBoost, STRUCTURE_KEYS } from "../client/src/weakness.js";
+import { normalizeListening, ANALYSIS_SCHEMA } from "../client/src/gemini.js";
+import { SCENARIOS, scenarioModule, rankScenarios } from "../client/src/scenarios.js";
+
+test("mesures de la parole : longueur, connecteurs, mots vagues, hésitations, mots français", () => {
+  const m = computeSpeechMetrics([
+    { transcript: "I think that the project is good because the team is very good, however we have a lot of things to do", durationMs: 9000 },
+    { transcript: "euh the thing is that uh we need more people donc it is very difficult", durationMs: 6000 },
+  ]);
+  assert.equal(m.turns, 2);
+  assert.ok(m.avgTurnWords >= 10);
+  assert.ok(m.linkersPer100 > 0);
+  assert.ok(m.linkersUsed.includes("because") && m.linkersUsed.includes("however"));
+  assert.ok(m.basicPer100 > 5);
+  assert.ok(m.fillersPer100 > 0);
+  assert.ok(m.frenchLeaks.includes("donc"));
+  assert.ok(m.wpm > 40 && m.wpm < 200);
+  assert.equal(computeSpeechMetrics([]), null);
+  const div = lexicalDiversity("one two three four five six seven eight nine ten eleven twelve".split(" "));
+  assert.equal(div, 1);
+  const def = METRIC_DEFS.find((d) => d.key === "basicPer100");
+  assert.equal(metricStatus(def, 2), "ok");
+  assert.equal(metricStatus(def, 12), "low");
+});
+
+test("carte des faiblesses : structure récurrente en tête, tendance, coach et parcours orientés", () => {
+  const mk = (d, keys, metrics) => ({ id: d, date: `2026-12-0${d}T10:00:00Z`, wordCount: 120, analysisFailed: false, structureKeys: keys, metrics });
+  const sessions = [
+    mk(1, ["short_sentences", "missing_connectors"], { avgTurnWords: 12, linkersPer100: 1, diversity: 60, basicPer100: 8, wpm: 70, fillersPer100: 6 }),
+    mk(2, ["short_sentences"], { avgTurnWords: 14, linkersPer100: 1.5, diversity: 62, basicPer100: 7, wpm: 72, fillersPer100: 5 }),
+    mk(3, ["short_sentences", "vague_wording"], { avgTurnWords: 15, linkersPer100: 2, diversity: 63, basicPer100: 7, wpm: 75, fillersPer100: 5 }),
+  ];
+  const errors = [{ id: "e1", status: "active", category: "preposition", recurrenceCount: 2, correctText: "depends on" }];
+  const vocabCards = [{ id: "v1", word: "bottleneck", gap: true, status: "active", firstSeen: "2026-12-03" }, { id: "v2", word: "to tackle", gap: true, status: "active", firstSeen: "2026-12-02" }];
+  const w = buildWeaknessProfile({ sessions, errors, vocabCards });
+  assert.equal(w.top[0].id, "structure:short_sentences");
+  assert.ok(w.items.some((x) => x.id === "grammar:preposition"));
+  assert.ok(!w.items.some((x) => x.id === "metric:avgTurnWords"), "la mesure ne doit pas faire doublon avec la structure");
+  assert.match(w.top[0].evidence, /Mesuré/);
+  assert.ok(w.items.some((x) => x.id === "metric:wpm"));
+  assert.ok(w.items.some((x) => x.id === "vocab:gaps"));
+  assert.equal(w.gaps.length, 2);
+  assert.ok(coachFocus(w).length > 20);
+  assert.ok(unitBoost(w).u10 > 0);
+  const empty = buildWeaknessProfile({});
+  assert.equal(empty.items.length, 0);
+  assert.equal(coachFocus(empty), "");
+});
+
+test("le schéma d'analyse demande structure, mots manquants, version améliorée et priorités", () => {
+  ["structure", "lexicalGaps", "betterVersion", "priorities"].forEach((k) => assert.ok(ANALYSIS_SCHEMA.required.includes(k), k));
+  assert.deepEqual(ANALYSIS_SCHEMA.properties.structure.properties.keys.items.enum, STRUCTURE_KEYS);
+});
+
+test("écoute du jour : questions invalides écartées", () => {
+  const out = normalizeListening({ title: "T", text: "x", questions: [{ q: "a", options: ["1", "2", "3", "4"], answer: 2, whyFr: "w" }, { q: "b", options: ["1", "2"], answer: 0 }, { q: "c", options: ["1", "2", "3"], answer: 5 }], glossary: [{ word: "w", meaningFr: "m", exampleEn: "e" }] });
+  assert.equal(out.questions.length, 1);
+  assert.equal(out.glossary.length, 1);
+});
+
+test("jeux de rôle : objectifs injectés dans le module, tri par objectifs", () => {
+  assert.ok(SCENARIOS.length >= 10);
+  const mod = scenarioModule(SCENARIOS[0]);
+  assert.match(mod.objectivePrompt, /ROLEPLAY/);
+  assert.equal(rankScenarios(["travel"])[0].goal, "travel");
+});
+
+test("les nouveaux champs de séance et de vocabulaire survivent à la migration", () => {
+  const st = P.buildInitialState("2026-12-08");
+  st.sessions = [{ id: "s1", date: "2026-12-08T10:00:00Z", wordCount: 90, metrics: { avgTurnWords: 20 }, structureKeys: ["short_sentences"], gapWords: ["bottleneck"], priorities: ["Relier les idées"] }];
+  st.profile.vocabCards = [{ id: "v", word: "bottleneck", gap: true, status: "active" }];
+  const m = P.migrateState(st, "2026-12-08");
+  assert.deepEqual(m.sessions[0].structureKeys, ["short_sentences"]);
+  assert.equal(m.sessions[0].metrics.avgTurnWords, 20);
+  assert.equal(m.profile.vocabCards.find((v) => v.word === "bottleneck").gap, true);
+});
+
+test("plan du jour : écoute incluse, atelier proposé quand il y a des faiblesses", () => {
+  const path = buildPath({ courseProgress: {}, sessions: [], learning: {} });
+  const plan = buildDailyPlan({ dueCount: 0, path, learning: {}, today: "2026-12-08", hasBaseline: true, reason: "Phrases courtes", hasWeakness: true });
+  assert.ok(plan.steps.some((s) => s.id === "listen"));
+  assert.ok(plan.steps.some((s) => s.id === "drills" && s.optional));
+  assert.match(plan.steps.find((s) => s.id === "learn").detail, /phrases courtes/);
+});

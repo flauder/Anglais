@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { CEFR_LEVELS, PERSONAS } from "../data/curriculum";
-import { hasSpeechSynthesis, listEnglishVoices, speakText, unlockAudio } from "../lib/audio";
+import { hasSpeechSynthesis, listEnglishVoices } from "../lib/audio";
 import { callGemini, GEMINI_MODELS } from "../lib/gemini";
 import { pullStateFromGist, pushStateToGist } from "../lib/gistSync";
 import {
@@ -271,24 +271,6 @@ export function SettingsTab({ state, persist, today }) {
             ))}
           </select>
         </label>
-
-        {hasSpeechSynthesis() && (
-          <div className="ag-row" style={{ marginBottom: 14 }}>
-            <button
-              type="button"
-              className="ag-btn ghost sm"
-              onClick={() => {
-                unlockAudio();
-                speakText("Hello! Your speaker is working clearly.", {
-                  voiceURI: s.voiceURI,
-                  rate: s.speechRate
-                });
-              }}
-            >
-              Tester le son
-            </button>
-          </div>
-        )}
 
         <label className="ag-field">
           <span>Vitesse de lecture : {Number(s.speechRate).toFixed(2)}×</span>

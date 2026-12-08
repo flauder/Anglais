@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+.DS_Store
+*.log
+public/icon-192.png
+public/icon-512.png

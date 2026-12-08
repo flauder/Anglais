@@ -1,0 +1,335 @@
+import React, { useRef, useState, useEffect } from "react";
+import { COACH_PERSONAS, DEFAULT_SETTINGS, SCHEMA_VERSION, buildInitialState, migrateState, toLocalISO, validateImportedState } from "../pedagogy.js";
+import { MODELS, callGemini } from "../gemini.js";
+import { listEnglishVoices, canSpeak, getSR } from "../speech.js";
+import { GOALS, INTERESTS } from "../scenarios.js";
+
+function reminderDates(time) {
+  const [h, m] = String(time || "08:30").split(":").map((x) => parseInt(x, 10) || 0);
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(h, m, 0, 0);
+  const e = new Date(d.getTime() + 15 * 60000);
+  const f = (x) => `${x.getFullYear()}${String(x.getMonth() + 1).padStart(2, "0")}${String(x.getDate()).padStart(2, "0")}T${String(x.getHours()).padStart(2, "0")}${String(x.getMinutes()).padStart(2, "0")}00`;
+  return [f(d), f(e)];
+}
+
+function googleCalendarLink(time) {
+  const [a, b] = reminderDates(time);
+  const url = typeof window !== "undefined" ? window.location.href.split("#")[0] : "";
+  const p = new URLSearchParams({
+    action: "TEMPLATE",
+    text: "Anglais : 15 minutes",
+    details: `Ouvre l'application : ${url}`,
+    dates: `${a}/${b}`,
+    ctz: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Paris",
+    recur: "RRULE:FREQ=DAILY",
+  });
+  return `https://calendar.google.com/calendar/render?${p.toString()}`;
+}
+
+function downloadIcs(time) {
+  const [a, b] = reminderDates(time);
+  const url = window.location.href.split("#")[0];
+  const ics = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//again//FR", "BEGIN:VEVENT",
+    `UID:again-${Date.now()}@local`, `DTSTAMP:${a}`, `DTSTART:${a}`, `DTEND:${b}`, "RRULE:FREQ=DAILY",
+    "SUMMARY:Anglais : 15 minutes", `DESCRIPTION:Ouvre l'application : ${url}`, `URL:${url}`,
+    "BEGIN:VALARM", "TRIGGER:PT0M", "ACTION:DISPLAY", "DESCRIPTION:Anglais", "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
+  const blob = new Blob([ics], { type: "text/calendar" });
+  const a2 = document.createElement("a");
+  a2.href = URL.createObjectURL(blob);
+  a2.download = "rappel-anglais.ics";
+  a2.click();
+  setTimeout(() => URL.revokeObjectURL(a2.href), 2000);
+}
+
+export default function SettingsTab({ state, persist, today }) {
+  const [voices, setVoices] = useState(() => listEnglishVoices());
+  const [testing, setTesting] = useState(false);
+  const [msg, setMsg] = useState({ kind: "", text: "" });
+  const [confirmReset, setConfirmReset] = useState(false);
+  const fileRef = useRef(null);
+  const s = state.settings;
+
+  useEffect(() => {
+    if (!canSpeak()) return undefined;
+    const load = () => setVoices(listEnglishVoices());
+    load();
+    window.speechSynthesis.addEventListener("voiceschanged", load);
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
+  }, []);
+
+  const set = (patch) => persist((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+
+  async function testKey() {
+    setTesting(true);
+    setMsg({ kind: "", text: "" });
+    try {
+      const reply = await callGemini({
+        apiKey: s.apiKey,
+        model: s.model,
+        system: "Reply with the single word READY.",
+        contents: [{ role: "user", parts: [{ text: "Ping" }] }],
+        temperature: 0,
+      });
+      setMsg({ kind: "ok", text: `Connexion Gemini opérationnelle (${reply.slice(0, 20)}).` });
+    } catch (e) {
+      setMsg({ kind: "err", text: e.message || "Échec du test." });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  function exportJSON() {
+    const safe = { ...state, schema_version: SCHEMA_VERSION, settings: { ...state.settings, apiKey: "" }, exported_at: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `again-v12-${toLocalISO()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    set({ lastExportAt: toLocalISO() });
+    setMsg({ kind: "ok", text: "Sauvegarde exportée (sans ta clé API)." });
+  }
+
+  function importJSON(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ""));
+        validateImportedState(parsed, state.profile, today);
+        const migrated = migrateState(parsed, today);
+        persist((prev) => ({ ...migrated, settings: { ...migrated.settings, apiKey: prev.settings.apiKey } }));
+        setMsg({ kind: "ok", text: `Sauvegarde importée : ${migrated.sessions.length} séances, ${migrated.errors.length} règles, ${(migrated.profile.vocabCards || []).length} fiches.` });
+      } catch (err) {
+        setMsg({ kind: "err", text: err.message || "Fichier JSON invalide." });
+      }
+      e.target.value = "";
+    };
+    reader.readAsText(file);
+  }
+
+  function reset() {
+    const key = state.settings.apiKey;
+    const fresh = buildInitialState(today);
+    persist({ ...fresh, settings: { ...fresh.settings, apiKey: key } });
+    setConfirmReset(false);
+    setMsg({ kind: "ok", text: "Progression réinitialisée. Ta clé API est conservée." });
+  }
+
+  return (
+    <>
+      {msg.text ? <div className={msg.kind === "err" ? "ag-alert" : "ag-ok"}>{msg.text}</div> : null}
+
+      <div className="ag-card">
+        <h2 className="ag-h">Connexion Gemini</h2>
+        <label className="ag-field">
+          <span>Clé API Gemini</span>
+          <input type="password" autoComplete="off" value={s.apiKey} placeholder="AIza..." onChange={(e) => set({ apiKey: e.target.value.trim() })} />
+        </label>
+        <label className="ag-field">
+          <span>Modèle</span>
+          <select value={s.model} onChange={(e) => set({ model: e.target.value })}>
+            {[...new Set([s.model, ...MODELS])].map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="ag-row">
+          <button className="ag-btn ghost" disabled={testing || !s.apiKey} onClick={testKey}>
+            {testing ? "Test en cours..." : "Tester la clé"}
+          </button>
+        </div>
+        <p className="ag-note" style={{ marginTop: 10 }}>
+          La clé reste dans ce navigateur et n'est jamais incluse dans les exports. Crée-la sur aistudio.google.com et, dans Google Cloud, restreins-la au domaine de ton application (référent HTTP) pour qu'elle ne serve nulle part ailleurs.
+        </p>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Ton profil</h2>
+        <p className="ag-note">Les jeux de rôle, l'écoute du jour et les exemples s'appuient sur ces choix.</p>
+        <div className="ag-field" style={{ marginTop: 12 }}>
+          <span>Pour quoi tu as besoin de l'anglais</span>
+          <div className="ag-chipsel">
+            {GOALS.map((g) => {
+              const on = (s.goals || []).includes(g.id);
+              return (
+                <button key={g.id} className="ag-chip" data-on={on ? "1" : "0"} onClick={() => set({ goals: on ? (s.goals || []).filter((x) => x !== g.id) : [...(s.goals || []), g.id] })}>
+                  {g.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="ag-field" style={{ marginTop: 12 }}>
+          <span>Tes centres d'intérêt</span>
+          <div className="ag-chipsel">
+            {INTERESTS.map((g) => {
+              const on = (s.interests || []).includes(g);
+              return (
+                <button key={g} className="ag-chip" data-on={on ? "1" : "0"} onClick={() => set({ interests: on ? (s.interests || []).filter((x) => x !== g) : [...(s.interests || []), g] })}>
+                  {g}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Rappel quotidien</h2>
+        <p className="ag-note">Un rendez-vous de 15 minutes chaque jour dans ton agenda, avec le lien vers l'application.</p>
+        <label className="ag-field" style={{ marginTop: 12 }}>
+          <span>Heure</span>
+          <input type="time" value={s.reminderTime || "08:30"} onChange={(e) => set({ reminderTime: e.target.value })} />
+        </label>
+        <div className="ag-row" style={{ marginTop: 10 }}>
+          <a className="ag-btn" href={googleCalendarLink(s.reminderTime)} target="_blank" rel="noreferrer">
+            Ajouter à Google Agenda
+          </a>
+          <button className="ag-btn ghost" onClick={() => downloadIcs(s.reminderTime)}>
+            Fichier agenda (.ics)
+          </button>
+        </div>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Apparence</h2>
+        <label className="ag-field">
+          <span>Thème</span>
+          <select value={s.theme || "auto"} onChange={(e) => set({ theme: e.target.value })}>
+            <option value="auto">Automatique (suit ton téléphone)</option>
+            <option value="light">Clair</option>
+            <option value="dark">Sombre</option>
+          </select>
+        </label>
+        <label className="ag-field">
+          <span>Prénom affiché</span>
+          <input type="text" value={s.userName || ""} placeholder="Ton prénom" onChange={(e) => set({ userName: e.target.value })} />
+        </label>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Objectifs</h2>
+        <label className="ag-field">
+          <span>Niveau visé</span>
+          <select value={s.targetLevel} onChange={(e) => set({ targetLevel: e.target.value })}>
+            <option value="B1+">B1+</option>
+            <option value="B2">B2</option>
+            <option value="B2+">B2+</option>
+            <option value="C1">C1</option>
+          </select>
+        </label>
+        <label className="ag-field">
+          <span>Objectif quotidien : {s.dailyGoalMin} min</span>
+          <input type="range" min="5" max="60" step="5" value={s.dailyGoalMin} onChange={(e) => set({ dailyGoalMin: Number(e.target.value) })} />
+        </label>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Coach et séances</h2>
+        <label className="ag-field">
+          <span>Posture du coach</span>
+          <select value={s.personaId} onChange={(e) => set({ personaId: e.target.value })}>
+            {COACH_PERSONAS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="ag-field">
+          <span>Correction pendant l'échange</span>
+          <select value={s.correctionMode} onChange={(e) => set({ correctionMode: e.target.value })}>
+            <option value="deferred">Différée (bilan en fin de séance)</option>
+            <option value="immediate">Immédiate (reformulation discrète)</option>
+          </select>
+        </label>
+        <label className="ag-field">
+          <span>Longueur d'une séance : {s.sessionTurns} échanges</span>
+          <input type="range" min="4" max="20" step="1" value={s.sessionTurns} onChange={(e) => set({ sessionTurns: Number(e.target.value) })} />
+        </label>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Voix et reconnaissance</h2>
+        {!getSR() && <p className="ag-note" style={{ marginBottom: 10 }}>La reconnaissance vocale n'est pas disponible dans ce navigateur. Utilise Chrome.</p>}
+        <label className="ag-field">
+          <span>Accent reconnu</span>
+          <select value={s.recognitionLang} onChange={(e) => set({ recognitionLang: e.target.value })}>
+            <option value="en-US">Anglais (États-Unis)</option>
+            <option value="en-GB">Anglais (Royaume-Uni)</option>
+          </select>
+        </label>
+        <label className="ag-field">
+          <span>Voix du coach</span>
+          <select value={s.voiceURI} onChange={(e) => set({ voiceURI: e.target.value })}>
+            <option value="">Automatique</option>
+            {voices.map((v) => (
+              <option key={v.voiceURI} value={v.voiceURI}>
+                {v.name} ({v.lang})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="ag-field">
+          <span>Vitesse de la voix : {Number(s.speechRate).toFixed(2)}</span>
+          <input type="range" min="0.6" max="1.2" step="0.05" value={s.speechRate} onChange={(e) => set({ speechRate: Number(e.target.value) })} />
+        </label>
+        <label className="ag-field">
+          <span>Silence avant la fin de ma réponse : {(s.silenceMs / 1000).toFixed(1)} s</span>
+          <input type="range" min="1200" max="4000" step="200" value={s.silenceMs} onChange={(e) => set({ silenceMs: Number(e.target.value) })} />
+        </label>
+        <label className="ag-check">
+          <input type="checkbox" checked={Boolean(s.hideAiText)} onChange={(e) => set({ hideAiText: e.target.checked })} />
+          <span>Masquer le texte du coach pendant l'écoute (compréhension orale)</span>
+        </label>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Sauvegarde (schéma v{SCHEMA_VERSION})</h2>
+        <p className="ag-tag" style={{ marginBottom: 8 }}>{s.lastExportAt ? `Dernier export : ${s.lastExportAt}` : "Jamais exporté"}</p>
+        <p className="ag-p">
+          Ta progression est stockée dans ce navigateur. Vider les données du site l'efface : exporte de temps en temps un fichier, qui se réimporte sur n'importe quel appareil et dans les versions suivantes.
+        </p>
+        <div className="ag-row">
+          <button className="ag-btn ghost" onClick={exportJSON}>
+            Exporter
+          </button>
+          <button className="ag-btn ghost" onClick={() => fileRef.current && fileRef.current.click()}>
+            Importer
+          </button>
+          <input ref={fileRef} type="file" accept="application/json" style={{ display: "none" }} onChange={importJSON} />
+        </div>
+        <div style={{ marginTop: 16 }}>
+          {!confirmReset ? (
+            <button className="ag-btn ghost sm" onClick={() => setConfirmReset(true)}>
+              Réinitialiser la progression
+            </button>
+          ) : (
+            <div className="ag-row">
+              <span className="ag-note ink">Tout effacer, sauf la clé API ?</span>
+              <button className="ag-btn stop sm" onClick={reset}>
+                Oui, effacer
+              </button>
+              <button className="ag-btn ghost sm" onClick={() => setConfirmReset(false)}>
+                Annuler
+              </button>
+            </div>
+          )}
+        </div>
+        <p className="ag-tag" style={{ marginTop: 14 }}>
+          Réglages par défaut : modèle {DEFAULT_SETTINGS.model}
+        </p>
+      </div>
+    </>
+  );
+}

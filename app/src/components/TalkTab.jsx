@@ -443,7 +443,7 @@ export function TalkTab({
 
   /* 1. Conversation libre / guidée */
   async function startConversation() {
-    unlockAudio();
+    if (useWavMode) unlockAudio();
     setErrMsg("");
     setDebrief(null);
     setView("home");
@@ -540,7 +540,7 @@ export function TalkTab({
 
   /* 2. Histoire à traduire */
   async function startStory() {
-    unlockAudio();
+    if (useWavMode) unlockAudio();
     setErrMsg("");
     setDebrief(null);
     setView("home");
@@ -649,7 +649,7 @@ export function TalkTab({
 
   /* 3. Nouveau mode V14 : Pitch 60 secondes chrono */
   async function startPitch(chosenPrompt) {
-    unlockAudio();
+    if (useWavMode) unlockAudio();
     setErrMsg("");
     setDebrief(null);
     setView("home");
@@ -709,7 +709,7 @@ export function TalkTab({
 
   /* 4. Test de placement */
   async function startPlacementTest() {
-    unlockAudio();
+    if (useWavMode) unlockAudio();
     setErrMsg("");
     setDebrief(null);
     if (!requireApiKey()) return;
