@@ -35,6 +35,7 @@ import WeeklyCheck from "./WeeklyCheck.jsx";
 import Shadow from "../components/Shadow.jsx";
 import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
 import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS, prepFrames } from "../weakness.js";
+import { computeOnboardingStatus } from "../adaptiveCourse.js";
 
 const OPENING = "Start the conversation naturally with a brief opening and one question aligned with the session objective.";
 
@@ -83,6 +84,8 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const [prep, setPrep] = useState(null);
   const [prepLeft, setPrepLeft] = useState(60);
   const [diagStart, setDiagStart] = useState("hub");
+  const [showFreeExplore, setShowFreeExplore] = useState(false);
+  const [homeKeyInput, setHomeKeyInput] = useState("");
   const nextResolverRef = useRef(null);
 
   const runningRef = useRef(false);
@@ -1215,26 +1218,86 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         </div>
       ) : null}
 
-      {!rigorous ? (
-        <div className="ag-card ag-hero">
-          <div className="ag-kicker gold">Étape 1</div>
-          <div className="ag-title" style={{ fontSize: 28, marginTop: 6 }}>
-            Mesurer ton niveau <em>pour de vrai.</em>
+      {!rigorous ? (() => {
+        const ob = computeOnboardingStatus(state, today);
+        return (
+          <div className="ag-card ag-hero">
+            <div className="ag-row between">
+              <span className="ag-kicker gold">
+                {ob.doneParts > 0 ? `Bilan en cours · ${ob.doneParts} / 4 parties` : "Point de départ obligatoire pour personnaliser tes cours"}
+              </span>
+              <span className="ag-pill">~{ob.remainingMin} min</span>
+            </div>
+            <div className="ag-title" style={{ fontSize: 28, marginTop: 6 }}>
+              Passe ton test pour <em>calibrer tes cours.</em>
+            </div>
+            <p className="ag-note ink" style={{ marginTop: 8 }}>
+              Tes cours interactifs, ton écoute et ton plan quotidien s'adaptent directement aux résultats de ce bilan (grammaire, vocabulaire, écoute, oral). Tu peux le faire en une fois ou étape par étape.
+            </p>
+
+            <div className="ag-onboard-parts" style={{ marginTop: 12 }}>
+              {ob.parts.map((pt, idx) => (
+                <div key={pt.id} className={`ag-onboard-part${pt.done ? " done" : ob.nextPart && ob.nextPart.id === pt.id ? " cur" : ""}`}>
+                  <span className="mk">{pt.done ? "✓" : idx + 1}</span>
+                  <span className="lb">{pt.label}</span>
+                  <span className="mn">{pt.done ? "fait" : `${pt.minutes} min`}</span>
+                </div>
+              ))}
+            </div>
+
+            {!ob.hasApiKey ? (
+              <div className="ag-obj" style={{ marginTop: 12, marginBottom: 0 }}>
+                <div className="ag-kicker gold">Clé Gemini (coach oral &amp; cours sur mesure)</div>
+                <p className="ag-note" style={{ marginTop: 4 }}>
+                  Colle ta clé API Gemini maintenant pour activer l'oral et les cours adaptatifs (stockée uniquement sur ton téléphone).
+                </p>
+                <div className="ag-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="password"
+                    className="ag-input"
+                    style={{ flex: 1, minWidth: 170, padding: "10px 12px" }}
+                    value={homeKeyInput}
+                    placeholder="Clé AIza..."
+                    onChange={(e) => setHomeKeyInput(e.target.value)}
+                  />
+                  <button
+                    className="ag-btn sm"
+                    disabled={!homeKeyInput.trim()}
+                    onClick={() => {
+                      const k = homeKeyInput.trim();
+                      if (!k) return;
+                      persist((prev) => ({ ...prev, settings: { ...prev.settings, apiKey: k } }));
+                      setHomeKeyInput("");
+                    }}
+                  >
+                    Enregistrer
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="ag-row" style={{ marginTop: 14 }}>
+              <button className="ag-btn wide" onClick={() => { setDiagStart("hub"); setView("diag"); }}>
+                {ob.doneParts > 0 && ob.nextPart
+                  ? `Continuer mon bilan : ${ob.nextPart.label} (${ob.nextPart.minutes} min)`
+                  : "Démarrer mon bilan de niveau (partie 1 · 4 min)"}
+              </button>
+            </div>
           </div>
-          <p className="ag-note ink" style={{ marginTop: 8 }}>
-            Quatre parties, 18 minutes, en une ou plusieurs fois : grammaire, vocabulaire, écoute et oral. Les questions s'adaptent à toi.
-          </p>
-          <div className="ag-row" style={{ marginTop: 12 }}>
-            <button className="ag-btn" onClick={() => { setDiagStart("hub"); setView("diag"); }}>
-              Commencer le bilan
-            </button>
-          </div>
-        </div>
+        );
+      })() : null}
+
+      {!rigorous && !showFreeExplore ? (
+        <button className="ag-linkbtn" style={{ marginTop: 4 }} onClick={() => setShowFreeExplore(true)}>
+          Explorer l'application librement avant de finir le test
+        </button>
       ) : null}
 
+      {(rigorous || showFreeExplore) ? (
+      <>
       <div className="ag-card ag-plan">
         <div className="ag-row between" style={{ alignItems: "baseline" }}>
-          <span className="ag-kicker">Ton plan du jour</span>
+          <span className="ag-kicker">{rigorous ? `Ton plan du jour · Niveau ${overall.level}` : "Aperçu du plan (non calibré)"}</span>
           <span className="ag-note">
             {plan.doneCount} sur {plan.total} · {plan.steps.filter((x) => !x.optional).reduce((a, x) => a + x.minutes, 0)} min
           </span>
@@ -1372,6 +1435,8 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           </div>
         </div>
       </details>
+      </>
+      ) : null}
     </div>
   );
 }

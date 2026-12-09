@@ -431,3 +431,25 @@ a.ag-btn { display: inline-flex; align-items: center; justify-content: center; t
 .ag-why .t { flex: 1; color: var(--muted); }
 .ag-overall { display: flex; align-items: baseline; gap: 14px; }
 .ag-overall b { font-family: var(--serif); font-weight: 400; font-size: 58px; line-height: 1; }
+
+/* ---- Cours interactifs adaptatifs & Onboarding Bilan ---- */
+.ag-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 14px 0 6px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ag-stepdot { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; opacity: 0.55; }
+.ag-stepdot span { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; font-size: 11px; color: var(--muted); }
+.ag-stepdot i { font-style: normal; font-size: 10.5px; color: var(--muted); letter-spacing: 0.03em; }
+.ag-stepdot.cur { opacity: 1; }
+.ag-stepdot.cur span { background: linear-gradient(135deg, var(--gold-a), var(--gold-b)); color: var(--on-gold); border-color: transparent; font-weight: 700; }
+.ag-stepdot.cur i { color: var(--gold); font-weight: 600; }
+.ag-stepdot.done { opacity: 0.9; }
+.ag-stepdot.done span { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.ag-stepcard.cur { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+
+.ag-onboard-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 420px) { .ag-onboard-parts { grid-template-columns: 1fr; } }
+.ag-onboard-part { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.ag-onboard-part .mk { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; font-size: 11px; color: var(--muted); flex: none; }
+.ag-onboard-part .lb { flex: 1; font-weight: 500; }
+.ag-onboard-part .mn { font-size: 11px; color: var(--muted); }
+.ag-onboard-part.cur { border-color: var(--gold); }
+.ag-onboard-part.cur .mk { background: var(--gold); border-color: var(--gold); color: var(--on-gold); font-weight: 600; }
+.ag-onboard-part.done .mk { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }

@@ -590,3 +590,194 @@ export function buildDialogueScript(utterances, aiTurns) {
     })
     .join("\n\n");
 }
+
+/* ------------------------------------------------------------------ */
+/* Cours interactifs adaptatifs : génération sur mesure et évaluation  */
+/* ------------------------------------------------------------------ */
+
+export const ADAPTIVE_WORKSHOP_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    coachIntroFr: { type: "STRING" },
+    nuanceFr: { type: "STRING" },
+    prompts: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          situationFr: { type: "STRING" },
+          cueFr: { type: "STRING" },
+          targetEn: { type: "STRING" },
+          acceptedEn: { type: "ARRAY", items: { type: "STRING" } },
+          focusNoteFr: { type: "STRING" },
+        },
+        required: ["situationFr", "cueFr", "targetEn", "acceptedEn", "focusNoteFr"],
+      },
+    },
+    roleplay: {
+      type: "OBJECT",
+      properties: {
+        contextFr: { type: "STRING" },
+        coachQuestionEn: { type: "STRING" },
+        hintFr: { type: "STRING" },
+        sampleAnswerEn: { type: "STRING" },
+      },
+      required: ["contextFr", "coachQuestionEn", "hintFr", "sampleAnswerEn"],
+    },
+  },
+  required: ["coachIntroFr", "nuanceFr", "prompts", "roleplay"],
+};
+
+export function normalizeAdaptiveWorkshop(raw, targetLevel = "B1") {
+  const prompts = ((raw && raw.prompts) || [])
+    .filter((p) => p && p.cueFr && p.targetEn)
+    .slice(0, 3)
+    .map((p, idx) => ({
+      id: `aw_${idx}`,
+      situationFr: String(p.situationFr || "Situation professionnelle").trim(),
+      cueFr: String(p.cueFr).trim(),
+      targetEn: String(p.targetEn).trim(),
+      acceptedEn: Array.isArray(p.acceptedEn) ? p.acceptedEn.map(String).filter(Boolean).slice(0, 4) : [String(p.targetEn).trim()],
+      focusNoteFr: String(p.focusNoteFr || "").trim(),
+    }));
+  const rp = (raw && raw.roleplay) || {};
+  const roleplay =
+    rp && rp.coachQuestionEn && rp.sampleAnswerEn
+      ? {
+          contextFr: String(rp.contextFr || "Réunion d'équipe").trim(),
+          coachQuestionEn: String(rp.coachQuestionEn).trim(),
+          hintFr: String(rp.hintFr || "").trim(),
+          sampleAnswerEn: String(rp.sampleAnswerEn).trim(),
+        }
+      : null;
+  if (prompts.length < 2 || !roleplay) return null;
+  return {
+    source: "gemini",
+    targetLevel,
+    coachIntroFr: String((raw && raw.coachIntroFr) || "").trim(),
+    nuanceFr: String((raw && raw.nuanceFr) || "").trim(),
+    prompts,
+    roleplay,
+  };
+}
+
+export async function generateAdaptiveWorkshop({
+  apiKey,
+  model,
+  lesson,
+  measuredLevel,
+  targetLevel,
+  weakSummary = "",
+  interests = [],
+  signal,
+}) {
+  const patternsTxt = (lesson.patterns || [])
+    .map((p) => `Avoid "${p.wrong}" -> Say "${p.right}" (${p.noteFr})`)
+    .join(" | ");
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "low",
+    jsonSchema: ADAPTIVE_WORKSHOP_SCHEMA,
+    system:
+      "You are a senior English coach designing an interactive, level-adapted micro-course for a French-speaking professional. " +
+      `His measured CEFR level in this domain is ${measuredLevel}; calibrate all sentences, vocabulary density and subordinate clauses strictly at CEFR ${targetLevel} (one step into his zone of progress). ` +
+      `Lesson topic: "${lesson.title}". Core French-transfer rule: ${lesson.introFr} Patterns: ${patternsTxt}. ` +
+      `Professional context / interests: ${interests.join(", ") || "data, management, project delivery, meetings"}. ` +
+      (weakSummary ? `Recurring weaknesses from his diagnostic and sessions to weave in naturally: ${weakSummary}. ` : "") +
+      "Return: " +
+      "1) coachIntroFr: one concise French sentence explaining how this rule is applied at level " + targetLevel + ". " +
+      "2) nuanceFr: one concrete French tip distinguishing intermediate vs more natural " + targetLevel + " usage. " +
+      "3) prompts: exact 3 progressive spoken production tasks. Each has situationFr (short French workplace context, 5-10 words), cueFr (natural French sentence he must express in English, calibrated at " + targetLevel + "), targetEn (idiomatic English target forcing the lesson structure), acceptedEn (2-3 other valid natural phrasings), focusNoteFr (short French reminder). " +
+      "4) roleplay: a realistic 1-turn spoken workplace exchange where a colleague asks coachQuestionEn (in English, at " + targetLevel + ") so that he MUST use the lesson structure in his spontaneous answer; include contextFr, hintFr (short French cue of the structure to place, without giving the full sentence) and sampleAnswerEn. No emoji.",
+    contents: [{ role: "user", parts: [{ text: "Build the level-adapted workshop." }] }],
+  });
+  const norm = normalizeAdaptiveWorkshop(raw, targetLevel);
+  if (!norm) throw new Error("L'atelier adaptatif généré est incomplet.");
+  return norm;
+}
+
+export const TURN_EVAL_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    passed: { type: "BOOLEAN" },
+    score: { type: "INTEGER" },
+    betterEn: { type: "STRING" },
+    feedbackFr: { type: "STRING" },
+    newGapWord: {
+      type: "OBJECT",
+      properties: {
+        word: { type: "STRING" },
+        meaningFr: { type: "STRING" },
+        exampleEn: { type: "STRING" },
+      },
+    },
+  },
+  required: ["passed", "score", "betterEn", "feedbackFr"],
+};
+
+export function normalizeTurnEval(raw, fallbackTarget = "") {
+  if (!raw || typeof raw !== "object") return null;
+  const score = Math.max(0, Math.min(100, Math.round(Number(raw.score) || 0)));
+  const betterEn = String(raw.betterEn || fallbackTarget || "").trim();
+  const feedbackFr = String(raw.feedbackFr || "").trim();
+  if (!betterEn || !feedbackFr) return null;
+  const g = raw.newGapWord;
+  const gap =
+    g && typeof g === "object" && typeof g.word === "string" && g.word.trim() && typeof g.meaningFr === "string" && g.meaningFr.trim()
+      ? { word: g.word.trim(), meaningFr: g.meaningFr.trim(), exampleEn: String(g.exampleEn || betterEn).trim() }
+      : null;
+  return {
+    passed: typeof raw.passed === "boolean" ? raw.passed : score >= 75,
+    score,
+    betterEn,
+    feedbackFr,
+    newGapWord: gap,
+  };
+}
+
+export async function evaluateLessonTurn({
+  apiKey,
+  model,
+  lessonTitle,
+  lessonRuleFr,
+  targetLevel,
+  mode = "production",
+  promptText,
+  referenceEn,
+  learnerEn,
+  signal,
+}) {
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "minimal",
+    jsonSchema: TURN_EVAL_SCHEMA,
+    system:
+      "You evaluate a single spoken/written English answer from a French professional inside a focused lesson. " +
+      "Ignore speech-recognition casing/punctuation noise. Accept any natural English phrasing that conveys the right meaning AND respects the target grammatical/lexical structure. " +
+      `Lesson: "${lessonTitle}" (${lessonRuleFr}). Expected CEFR quality: ${targetLevel}. ` +
+      (mode === "roleplay"
+        ? "Mode: SPONTANEOUS REPLY to a colleague's question. Check that his answer directly answers the question AND uses the lesson structure naturally without French calques."
+        : "Mode: GUIDED PRODUCTION from a French cue. Check that the meaning matches the French cue AND the target structure is accurate.") +
+      " score: 0-100 (85-100 natural and accurate; 75-84 minor slip unrelated to the core rule; <75 core lesson structure missed or French calque). passed: true when score >= 75. " +
+      "betterEn: his own answer polished into natural " + targetLevel + " English (keep his valid wording when possible). " +
+      "feedbackFr: 1 or 2 concise, encouraging, concrete French sentences explaining what worked or what to fix. " +
+      "newGapWord: optional single English word/expression he clearly lacked or calqued from French.",
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            text: `Prompt: ${promptText}\nReference target: ${referenceEn}\nLearner said: ${learnerEn}`,
+          },
+        ],
+      },
+    ],
+  });
+  const out = normalizeTurnEval(raw, referenceEn);
+  if (!out) throw new Error("Évaluation indisponible.");
+  return out;
+}

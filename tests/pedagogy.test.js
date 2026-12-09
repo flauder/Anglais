@@ -750,3 +750,106 @@ test("plan du jour : point hebdo quand il est dû, domaine le plus faible en pre
   assert.deepEqual(ids.slice(0, 3), ["review", "check", "listen"]);
   assert.equal(plan.steps.find((s) => s.id === "listen").priority, true);
 });
+
+import {
+  lessonDomain,
+  resolveLessonTarget,
+  describeUnitDiagnosticFit,
+  buildFallbackWorkshop,
+  evaluateProductionLocally,
+  computeCourseScore,
+  computeOnboardingStatus,
+} from "../client/src/adaptiveCourse.js";
+import { normalizeAdaptiveWorkshop, normalizeTurnEval } from "../client/src/gemini.js";
+
+test("cours adaptatif : calibré un cran au-dessus du niveau mesuré au bilan, et consolidé en cas d'échec récent", () => {
+  const st = P.buildInitialState("2026-12-09");
+  // Simule un bilan ayant mesuré Grammaire et Oral en B1+ (theta = 3.0)
+  st.profile.baseline = { rigorous: true, date: "2026-12-09", level: "B1+", skills: {} };
+  st.profile.ability.domains.grammar = { theta: 3.1, n: 12 };
+  st.profile.ability.domains.speaking = { theta: 3.0, n: 10 };
+
+  const lesson = LESSONS[0];
+  const t1 = resolveLessonTarget(lesson, st.profile, "2026-12-09");
+  assert.equal(t1.domain, "grammar");
+  assert.equal(t1.measuredLevel, "B1+");
+  assert.equal(t1.targetLevel, "B2");
+  assert.equal(t1.fromDiagnostic, true);
+  assert.equal(t1.consolidating, false);
+
+  // Si la dernière tentative sur ce cours était < 50 %, on consolide à B1+ au lieu de pousser à B2
+  st.profile.courseProgress = { [lesson.id]: { attempts: 1, bestPct: 45, lastPct: 45, lastDate: "2026-12-09" } };
+  const t2 = resolveLessonTarget(lesson, st.profile, "2026-12-09");
+  assert.equal(t2.targetLevel, "B1+");
+  assert.equal(t2.consolidating, true);
+});
+
+test("cours adaptatif : priorisation explicite suite aux erreurs du bilan", () => {
+  const unit = { id: "u05", topics: ["perfect", "tense"] };
+  const fit = describeUnitDiagnosticFit(unit, {
+    lastDiag: { level: "B1", weakTopics: { perfect: 3, prep: 1 } },
+  });
+  assert.ok(fit);
+  assert.equal(fit.kind, "diag_priority");
+  assert.equal(fit.badge, "Priorité bilan");
+  assert.match(fit.reason, /present perfect/i);
+
+  const acq = describeUnitDiagnosticFit(unit, { acquired: true });
+  assert.equal(acq.kind, "acquired");
+});
+
+test("cours adaptatif : atelier hors-ligne, évaluation locale, score pondéré et normalisation Gemini", () => {
+  const lesson = LESSONS[0];
+  const fb = buildFallbackWorkshop(lesson, "B2");
+  assert.equal(fb.source, "local");
+  assert.equal(fb.targetLevel, "B2");
+  assert.equal(fb.prompts.length, 3);
+  assert.ok(fb.roleplay && fb.roleplay.coachQuestionEn);
+
+  const okEval = evaluateProductionLocally(fb.prompts[0].targetEn, fb.prompts[0]);
+  assert.equal(okEval.passed, true);
+  assert.equal(okEval.score, 100);
+
+  const badEval = evaluateProductionLocally("completely unrelated words", fb.prompts[0]);
+  assert.equal(badEval.passed, false);
+
+  const sc = computeCourseScore({ quizPct: 100, productionScores: [80, 90, 85], roleplayScore: 85 });
+  assert.equal(sc.validated, true);
+  assert.ok(sc.totalPct >= 85);
+
+  const normWs = normalizeAdaptiveWorkshop(
+    {
+      coachIntroFr: "Intro",
+      nuanceFr: "Nuance B2",
+      prompts: [
+        { situationFr: "Réunion", cueFr: "Phrase 1", targetEn: "Target 1", acceptedEn: ["Target 1"], focusNoteFr: "Note" },
+        { situationFr: "Client", cueFr: "Phrase 2", targetEn: "Target 2", acceptedEn: ["Target 2"], focusNoteFr: "Note" },
+      ],
+      roleplay: { contextFr: "Point", coachQuestionEn: "How is it going?", hintFr: "Utilise...", sampleAnswerEn: "It is going well." },
+    },
+    "B2"
+  );
+  assert.ok(normWs && normWs.source === "gemini");
+  assert.equal(normalizeAdaptiveWorkshop({}, "B2"), null);
+
+  const turn = normalizeTurnEval({ passed: true, score: 88, betterEn: "Natural sentence.", feedbackFr: "Très naturel.", newGapWord: { word: "bottleneck", meaningFr: "goulot", exampleEn: "It is a bottleneck." } });
+  assert.equal(turn.passed, true);
+  assert.equal(turn.newGapWord.word, "bottleneck");
+});
+
+test("onboarding bilan : suit la clé Gemini et les 4 parties du test", () => {
+  const st = P.buildInitialState("2026-12-09");
+  const ob0 = computeOnboardingStatus(st, "2026-12-09");
+  assert.equal(ob0.rigorous, false);
+  assert.equal(ob0.hasApiKey, false);
+  assert.equal(ob0.doneParts, 0);
+  assert.equal(ob0.nextPart.id, "grammar");
+
+  st.settings.apiKey = "AIzaTestKey";
+  st.profile.diag = { draft: { startedAt: "2026-12-09", sections: { grammar: {}, vocabulary: {} } }, history: [] };
+  const ob2 = computeOnboardingStatus(st, "2026-12-09");
+  assert.equal(ob2.hasApiKey, true);
+  assert.equal(ob2.doneParts, 2);
+  assert.equal(ob2.nextPart.id, "listening");
+  assert.equal(ob2.remainingMin, 10);
+});
