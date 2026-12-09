@@ -388,6 +388,19 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
         ) : null}
       </div>
 
+      <button
+        className="ag-card ag-focus"
+        style={{ marginBottom: 14 }}
+        onClick={() => onLaunch({ type: "topics" })}
+      >
+        <span className="ag-kicker gold">Pratique libre encadrée · Niveau {overall.level}</span>
+        <b>Cours en conversation orale sur plein de sujets</b>
+        <span className="ad">
+          Choisis parmi 17 thèmes (travail, IA, voyages, société, débats) ou propose ton propre sujet : prépare les expressions clés puis discute à voix haute avec le coach.
+        </span>
+        <span className="more">Choisir un sujet et discuter à l'oral</span>
+      </button>
+
       {STAGES.map((st) => (
         <div key={st.id}>
           <div className="ag-stage">

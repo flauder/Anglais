@@ -913,3 +913,31 @@ test("révision automatique sans choix : file unifiée priorisée et notation ob
   assert.equal(gradeReviewAnswer(gramItem.targetEn, gramItem).passed, true);
   assert.equal(gradeReviewAnswer("", gramItem).passed, false);
 });
+
+import {
+  TOPIC_CATEGORIES,
+  CONVERSATION_TOPICS,
+  buildCustomTopic,
+  buildTopicConversationConfig,
+} from "../client/src/conversationTopics.js";
+
+test("cours en conversation orale : 17 sujets variés en 5 catégories, sujet libre et calibrage sur le niveau mesuré", () => {
+  assert.equal(TOPIC_CATEGORIES.length, 5);
+  assert.ok(CONVERSATION_TOPICS.length >= 17);
+  CONVERSATION_TOPICS.forEach((t) => {
+    assert.ok(t.id && t.title && t.briefEn, t.id);
+    assert.ok(Array.isArray(t.vocab) && t.vocab.length >= 3, t.id);
+    assert.ok(Array.isArray(t.structures) && t.structures.length >= 2, t.id);
+  });
+
+  const custom = buildCustomTopic("Préparer ma réunion budget Q1 avec Londres");
+  assert.ok(custom && custom.category === "custom");
+  assert.equal(buildCustomTopic("   "), null);
+
+  const st = P.buildInitialState("2026-12-09");
+  st.profile.ability.domains.speaking = { theta: 3.1, n: 10 }; // B1+ -> cible B2
+  const cfg = buildTopicConversationConfig(CONVERSATION_TOPICS[0], st.profile, "2026-12-09");
+  assert.equal(cfg.targetLevel, "B2");
+  assert.ok(cfg.module.objectivePrompt.includes("B2"));
+  assert.equal(cfg.objectives.length, 3);
+});

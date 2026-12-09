@@ -36,6 +36,7 @@ import Shadow from "../components/Shadow.jsx";
 import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
 import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS, prepFrames } from "../weakness.js";
 import { computeOnboardingStatus } from "../adaptiveCourse.js";
+import TopicCatalog from "./TopicCatalog.jsx";
 
 const OPENING = "Start the conversation naturally with a brief opening and one question aligned with the session objective.";
 
@@ -166,6 +167,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     else if (l.type === "listen") setView("listen");
     else if (l.type === "recap") setView("recap");
     else if (l.type === "fluency") setView("fluency");
+    else if (l.type === "topics") setView("topics");
     else if (l.type === "check") setView("check");
     else if (l.type === "diag") {
       setDiagStart("hub");
@@ -1037,6 +1039,24 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     );
   }
 
+  if (view === "topics") {
+    return (
+      <TopicCatalog
+        state={state}
+        today={today}
+        onClose={() => setView("home")}
+        onStartTopic={(topic, cfg) => {
+          startSession({
+            module: cfg.module,
+            theme: cfg.theme,
+            title: topic.title,
+            objectives: cfg.objectives,
+          });
+        }}
+      />
+    );
+  }
+
   if (view === "roles") {
     const goals = state.settings.goals || [];
     return (
@@ -1344,6 +1364,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
 
       <div className="ag-card ag-menu">
         <span className="ag-kicker">S'entraîner</span>
+        <button onClick={() => setView("topics")}>
+          <b>Cours en conversation orale</b>
+          <i>Travail, IA, voyages, société ou ton propre sujet : prépare les mots clés puis discute à voix haute</i>
+        </button>
         <button onClick={() => setView("roles")}>
           <b>Jeux de rôle</b>
           <i>Entretien, réunion, négociation : trois objectifs à atteindre</i>
