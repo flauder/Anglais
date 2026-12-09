@@ -3,6 +3,7 @@ import { generateListening } from "../gemini.js";
 import { canSpeak, speak, cancelSpeech } from "../speech.js";
 import { markActivity, recordListening, buildWordCard, wordCardId, normText } from "../pedagogy.js";
 import { markDay, bumpDay } from "../units.js";
+import { applyItems, challengeLevel, ensureAbility, levelIdx } from "../ability.js";
 
 const splitSentences = (t) => String(t || "").match(/[^.!?]+[.!?]+["')]*|[^.!?]+$/g)?.map((x) => x.trim()).filter(Boolean) || [];
 
@@ -20,6 +21,11 @@ export default function ListeningDaily({ state, persist, today, onClose }) {
   const alive = useRef(true);
 
   const s = state.settings;
+  // Difficulté : un cran au-dessus du niveau d'écoute mesuré, sauf si les deux dernières écoutes ont été difficiles.
+  const recent = ((state.profile.listening && state.profile.listening.recent) || []).slice(-2);
+  const recentAvg = recent.length ? recent.reduce((x, r) => x + r.score, 0) / recent.length / 100 : null;
+  const ab = ensureAbility(state.profile, today).ability;
+  const [level] = useState(() => challengeLevel(ab.domains.listening.theta, recentAvg));
 
   async function load() {
     setErr("");
@@ -28,7 +34,7 @@ export default function ListeningDaily({ state, persist, today, onClose }) {
       const out = await generateListening({
         apiKey: s.apiKey,
         model: s.model,
-        level: state.profile.level,
+        level,
         interests: s.interests || [],
         goals: s.goals || [],
         seed: String(Date.now()).slice(-6),
@@ -92,7 +98,13 @@ export default function ListeningDaily({ state, persist, today, onClose }) {
     const score = correct / ex.questions.length;
     persist((prev) => ({
       ...prev,
-      profile: bumpDay(markDay({ ...markActivity(prev.profile, today), listening: recordListening(prev.profile.listening, score, today) }, "listen", today), today, { listenN: 1, listenScore: score }),
+      profile: applyItems(
+        bumpDay(markDay({ ...markActivity(prev.profile, today), listening: recordListening(prev.profile.listening, score, today) }, "listen", today), today, { listenN: 1, listenScore: score }),
+        "listening",
+        ex.questions.map((q, k) => ({ b: levelIdx(level), correct: picked[k] === q.answer, guess: 0.25 })),
+        `Écoute du jour (${level}) : ${correct} sur ${ex.questions.length}`,
+        today
+      ),
     }));
     stop();
     setPhase("review");

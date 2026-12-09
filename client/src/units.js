@@ -400,7 +400,7 @@ export function bumpDay(profile, today, patch) {
   return { ...profile, learning: { ...learning, dayStats: trimmed } };
 }
 
-export function buildDailyPlan({ dueCount, path, learning, today, hasBaseline, reason = null, hasWeakness = false }) {
+export function buildDailyPlan({ dueCount, path, learning, today, hasBaseline, reason = null, hasWeakness = false, fluencyFocus = false, checkDue = false, priority = null }) {
   const log = ((learning || {}).dayLog || {})[today] || {};
   const cur = path.current;
   const action = nextUnitAction(cur.unit, cur.p);
@@ -412,12 +412,24 @@ export function buildDailyPlan({ dueCount, path, learning, today, hasBaseline, r
   steps.push({
     id: "speak",
     title: "Parler",
-    detail: action.type === "mission" || action.type === "done" ? `Mission : ${cur.unit.mission.title}` : "Conversation guidée sur tes faiblesses",
+    detail: action.type === "mission" || action.type === "done" ? `Mission : ${cur.unit.mission.title}` : fluencyFocus ? "Fluidité 3-2-1 : ton débit est ta priorité" : "Conversation guidée sur tes faiblesses",
     minutes: 6,
     done: Boolean(log.speak),
-    action: { type: action.type === "mission" || action.type === "done" ? "mission" : "free" },
+    action: { type: action.type === "mission" || action.type === "done" ? "mission" : fluencyFocus ? "fluency" : "free" },
   });
   steps.push({ id: "listen", title: "Écouter", detail: "Un texte à ton niveau, puis quatre questions", minutes: 5, done: Boolean(log.listen), action: { type: "listen" } });
+  // Le domaine le plus faible passe en premier : c'est là que chaque minute rapporte le plus.
+  const prioStep = { speaking: "speak", listening: "listen", grammar: "learn", vocabulary: "learn" }[priority];
+  const core = steps.filter((x) => ["learn", "speak", "listen"].includes(x.id));
+  const head = steps.filter((x) => !["learn", "speak", "listen"].includes(x.id));
+  const ordered = prioStep ? [...core.filter((x) => x.id === prioStep), ...core.filter((x) => x.id !== prioStep)] : core;
+  ordered.forEach((x) => {
+    if (x.id === prioStep) x.priority = true;
+  });
+  steps.length = 0;
+  steps.push(...head);
+  if (checkDue && hasBaseline) steps.push({ id: "check", title: "Point hebdo", detail: "8 questions pour mesurer ta progression de la semaine", minutes: 4, done: Boolean(log.check), action: { type: "check" } });
+  steps.push(...ordered);
   if (hasWeakness) steps.push({ id: "drills", title: "Atelier sur mesure", detail: "Six phrases qui travaillent tes faiblesses", minutes: 5, done: Boolean(log.story), optional: true, action: { type: "drills" } });
   const required = steps.filter((s) => !s.optional);
   const doneCount = required.filter((s) => s.done).length;

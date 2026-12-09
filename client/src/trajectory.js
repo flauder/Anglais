@@ -9,6 +9,7 @@
 import { VALID_LEVELS, toLocalISO, addDaysISO } from "./pedagogy.js";
 import { buildWeaknessProfile } from "./weakness.js";
 import { METRIC_DEFS, averageMetric } from "./metrics.js";
+import { ensureAbility, overallTheta, measuredEta, describeTheta } from "./ability.js";
 
 export const CUMULATIVE_HOURS = { A2: 190, "A2+": 282, B1: 375, "B1+": 462, B2: 550, "B2+": 650, C1: 750 };
 
@@ -43,12 +44,25 @@ export function hoursSince(profile, fromISO) {
   return Math.round((sec / 3600) * 10) / 10;
 }
 
-/* Paliers entre le niveau actuel et le niveau visé, avec dates estimées pour plusieurs rythmes. */
-export function projectLevels({ level, target = "B2", doneHours = 0, minutesPerDay, today, rhythms = [20, 30, 45] }) {
+/* Heures cumulées correspondant à un niveau continu : atteindre le niveau L, c'est franchir L - 0,5. */
+export function hoursAt(theta) {
+  const pts = VALID_LEVELS.map((l) => CUMULATIVE_HOURS[l]);
+  const x = Math.max(0, Math.min(pts.length - 1, theta + 0.5));
+  const i = Math.min(pts.length - 2, Math.floor(x));
+  return pts[i] + (pts[i + 1] - pts[i]) * (x - i);
+}
+
+/* Paliers entre le niveau actuel et le niveau visé, avec dates estimées pour plusieurs rythmes.
+   Avec theta (niveau continu mesuré), la position exacte dans le niveau est prise en compte. */
+export function projectLevels({ level, target = "B2", doneHours = 0, minutesPerDay, today, rhythms = [20, 30, 45], theta = null }) {
+  if (typeof theta === "number") {
+    level = VALID_LEVELS[Math.max(0, Math.min(VALID_LEVELS.length - 1, Math.round(theta)))];
+  }
   const from = VALID_LEVELS.indexOf(level);
   const to = VALID_LEVELS.indexOf(target);
   if (from < 0 || to < 0 || to <= from) return { steps: [], totalHours: 0 };
-  const base = CUMULATIVE_HOURS[level];
+  const base = typeof theta === "number" ? hoursAt(theta) : CUMULATIVE_HOURS[level];
+  if (typeof theta === "number") doneHours = 0;
   const pace = Math.max(5, minutesPerDay || 0);
   const steps = [];
   for (let i = from + 1; i <= to; i++) {
@@ -67,8 +81,8 @@ export function projectLevels({ level, target = "B2", doneHours = 0, minutesPerD
 
 /* Temps estimé pour corriger une faiblesse : nombre de séances qui la travaillent, au rythme observé.
    Grammaire et mots : au moins quatre semaines, la durée des intervalles de révision (1, 3, 7, 16 jours). */
-const NEEDED = { structure: 12, metric: 10, grammar: 8, vocab: 6 };
-const MIN_WEEKS = { structure: 3, metric: 3, grammar: 4, vocab: 4 };
+const NEEDED = { structure: 12, metric: 10, grammar: 8, vocab: 6, pron: 12 };
+const MIN_WEEKS = { structure: 3, metric: 3, grammar: 4, vocab: 4, pron: 4 };
 export function estimateWeeks(item, sessionsPerWeek) {
   const rate = Math.max(1, sessionsPerWeek || 0);
   const weeks = Math.max(MIN_WEEKS[item.kind] || 3, Math.ceil((NEEDED[item.kind] || 10) / rate));
@@ -80,9 +94,11 @@ const AXES = [
   { id: "words", title: "Trouver le mot juste" },
   { id: "grammar", title: "Grammaire" },
   { id: "flow", title: "Fluidité" },
+  { id: "pron", title: "Prononciation" },
 ];
 
 function axisOf(item) {
+  if (item.kind === "pron") return "pron";
   if (item.kind === "vocab") return "words";
   if (item.kind === "structure") return ["vague_wording", "repetition"].some((k) => item.id.endsWith(k)) ? "words" : "build";
   if (item.kind === "grammar") return item.id.endsWith("lexical_choice") ? "words" : item.id.endsWith("register") ? "build" : "grammar";
@@ -141,7 +157,7 @@ export function buildDayRecap(state, today) {
   if (stats.listenN) done.push(`écoute : ${Math.round((stats.listenScore / stats.listenN) * 100)} % de bonnes réponses`);
 
   /* Ce qu'il faut améliorer, structuré par domaine, avec un temps estimé */
-  const weak = buildWeaknessProfile({ sessions, errors, vocabCards: profile.vocabCards || [] });
+  const weak = buildWeaknessProfile({ sessions, errors, vocabCards: profile.vocabCards || [], pronunciation: profile.pronunciation || [] });
   const spw = sessionsPerWeek(sessions, today);
   const groups = groupImprovements(weak, spw);
   const newErrorsToday = analysed.reduce((a, s) => a + (s.errorCount || 0), 0);
@@ -156,7 +172,10 @@ export function buildDayRecap(state, today) {
   const pace = practicePace(profile, today);
   const doneHours = hoursSince(profile, measuredOn);
   const target = (state.settings && state.settings.targetLevel) || "B2";
-  const traj = projectLevels({ level, target, doneHours, minutesPerDay: pace || state.settings.dailyGoalMin || 15, today });
+  const ab = ensureAbility(profile, today).ability;
+  const theta = overallTheta(ab);
+  const traj = projectLevels({ theta, target, minutesPerDay: pace || state.settings.dailyGoalMin || 15, today });
+  const eta = measuredEta(ab, target, today);
 
   /* Demain */
   const tomorrow = addDaysISO(1, today);
@@ -196,7 +215,7 @@ export function buildDayRecap(state, today) {
     newErrorsToday,
     gapsToday,
     prioritiesToday,
-    trajectory: { ...traj, level, target, measuredOn, doneHours, pace, measured: Boolean(lastDiag) },
+    trajectory: { ...traj, level: describeTheta(theta).level, theta, target, measuredOn, doneHours, pace, measured: Boolean(lastDiag), eta },
     plan: plan.slice(0, 4),
     closing,
   };

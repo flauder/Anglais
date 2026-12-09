@@ -16,8 +16,8 @@ import ParcoursTab from "./tabs/ParcoursTab.jsx";
 import ProgressTab from "./tabs/ProgressTab.jsx";
 import SettingsTab from "./tabs/SettingsTab.jsx";
 
-const STORAGE_KEY = "again:v15:state";
-const LEGACY_KEYS = ["again:v14:state", "again:v13:state", "again:v12:state", "again:v11:state", "again:v10:state", "again:v9:state", "again:v8:state", "again:state:v2"];
+const STORAGE_KEY = "again:v17:state";
+const LEGACY_KEYS = ["again:v16:state", "again:v15:state", "again:v14:state", "again:v13:state", "again:v12:state", "again:v11:state", "again:v10:state", "again:v9:state", "again:v8:state", "again:state:v2"];
 
 function loadInitialState() {
   try {
@@ -220,6 +220,7 @@ export default function App() {
             onOpenUnit={(id) => openUnit(id, null)}
             goTab={goTab}
             onRecap={() => startAction({ type: "recap" })}
+            onCheck={() => startAction({ type: "check" })}
           />
         )}
         {tab === "settings" && <SettingsTab state={state} persist={persist} today={today} />}

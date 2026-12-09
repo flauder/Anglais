@@ -1,4 +1,4 @@
-# again. V15
+# again. V17
 
 Application d'entraînement à l'anglais centrée sur la compréhension de ses faiblesses : chaque prise de parole est analysée (structure des phrases, mots qui ont manqué, erreurs, version améliorée à répéter, trois priorités) et mesurée (longueur des réponses, connecteurs, variété du vocabulaire, mots vagues, débit, hésitations). Une carte des faiblesses cumulée oriente le coach, le parcours et un atelier sur mesure. S'y ajoutent : bilan de niveau adaptatif en quatre parties (grammaire, vocabulaire, écoute, oral), parcours de 11 unités avec validation, plan du jour, sessions orales avec un coach Gemini, histoires à traduire, révisions espacées, radar de huit compétences et temps passé. Thème clair, sombre ou automatique. Tout est stocké dans le navigateur, sans serveur.
 
@@ -33,3 +33,7 @@ Sur iPhone, la reconnaissance vocale native n'existe pas : l'app enregistre le m
 Les mesures de la parole sont calculées sur la transcription : les repères B2 sont des ordres de grandeur, pas des normes officielles. Les mots français prononcés ne sont détectés que si la reconnaissance vocale les transcrit tels quels.
 
 Bilan du jour : ce qui a été fait, ce qui progresse (mesuré), les points à améliorer classés par domaine avec un délai estimé, la trajectoire palier par palier vers le niveau visé (repères Cambridge English : environ 200 heures d'apprentissage guidé par niveau) et le plan du lendemain.
+
+V16 : appels Gemini conformes aux modèles 3.x (plus de température, niveau de réflexion réglé, marge de jetons, relances et relecture JSON tolérante) ; une séance dont l'analyse échoue est conservée et peut être relancée ; écran maintenu allumé pendant les séances et vibration à l'ouverture du micro ; envoi de la sauvegarde vers Drive par le menu de partage ; Fluidité 3-2-1 (technique 4/3/2 avec corrections entre les tours) ; une minute de préparation guidée avant les jeux de rôle et les missions ; analyse de prononciation à partir de l'audio (indicative).
+
+V17 : niveau continu sur quatre domaines (grammaire, vocabulaire, écoute, oral) mis à jour après chaque exercice, écoute, séance orale et point hebdo, avec historique, journal des causes et rythme de progression mesuré ; point hebdo de 8 questions adaptatives sans répétition ; difficulté calée un cran au-dessus du niveau mesuré (coach, histoires, ateliers, écoute) ; plan du jour qui commence par le domaine le plus faible ; trajectoire fondée sur la position exacte dans le niveau et sur le rythme réellement mesuré.

@@ -89,11 +89,32 @@ export default function SettingsTab({ state, persist, today }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `again-v12-${toLocalISO()}.json`;
+    a.download = `anglais-sauvegarde-${toLocalISO()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     set({ lastExportAt: toLocalISO() });
     setMsg({ kind: "ok", text: "Sauvegarde exportée (sans ta clé API)." });
+  }
+
+  /* Envoi direct de la sauvegarde vers Drive, mail ou messagerie via le menu de partage du téléphone. */
+  const canShareFile = (() => {
+    try {
+      return typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [new File(["{}"], "t.json", { type: "application/json" })] });
+    } catch {
+      return false;
+    }
+  })();
+
+  async function shareJSON() {
+    const safe = { ...state, schema_version: SCHEMA_VERSION, settings: { ...state.settings, apiKey: "" }, exported_at: new Date().toISOString() };
+    const file = new File([JSON.stringify(safe)], `anglais-sauvegarde-${toLocalISO()}.json`, { type: "application/json" });
+    try {
+      await navigator.share({ files: [file], title: "Sauvegarde anglais" });
+      set({ lastExportAt: toLocalISO() });
+      setMsg({ kind: "ok", text: "Sauvegarde envoyée (sans ta clé API)." });
+    } catch (e) {
+      if (e && e.name !== "AbortError") setMsg({ kind: "err", text: "Partage impossible : utilise Exporter." });
+    }
   }
 
   function importJSON(e) {
@@ -301,6 +322,11 @@ export default function SettingsTab({ state, persist, today }) {
           Ta progression est stockée dans ce navigateur. Vider les données du site l'efface : exporte de temps en temps un fichier, qui se réimporte sur n'importe quel appareil et dans les versions suivantes.
         </p>
         <div className="ag-row">
+          {canShareFile ? (
+            <button className="ag-btn" onClick={shareJSON}>
+              Envoyer vers Drive
+            </button>
+          ) : null}
           <button className="ag-btn ghost" onClick={exportJSON}>
             Exporter
           </button>

@@ -29,9 +29,12 @@ import { UNITS, buildPath, buildDailyPlan, missionModule, markDay } from "../uni
 import Diagnostic from "./DiagnosticTab.jsx";
 import ListeningDaily from "./ListeningDaily.jsx";
 import DayRecap from "./DayRecap.jsx";
+import FluencyDrill, { fluencyModule } from "./FluencyDrill.jsx";
+import { applyObservation, applyMeasure, ensureAbility, challengeLevel, describeTheta, levelIdx as abLevelIdx, overallTheta, weakestDomain, checkDue as abilityCheckDue, DOMAINS } from "../ability.js";
+import WeeklyCheck from "./WeeklyCheck.jsx";
 import Shadow from "../components/Shadow.jsx";
 import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
-import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS } from "../weakness.js";
+import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS, prepFrames } from "../weakness.js";
 
 const OPENING = "Start the conversation naturally with a brief opening and one question aligned with the session objective.";
 
@@ -39,6 +42,21 @@ function greeting(name) {
   const h = new Date().getHours();
   const hello = h < 12 ? "Bonjour" : h < 18 ? "Bon après-midi" : "Bonsoir";
   return { hello, name: (name || "").trim() };
+}
+
+/* Niveau oral observé : moyenne des compétences de production jugées sur la transcription. */
+function oralTheta(skills, level) {
+  const keys = ["construction", "grammar", "vocabulary", "idiomatic", "fluency", "argumentation"];
+  const vals = skills ? keys.map((k) => skills[k]).filter(Boolean).map(abLevelIdx) : [];
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : abLevelIdx(level || "B1");
+}
+
+/* Zone de progression orale : un cran au-dessus du niveau mesuré, sauf si les dernières séances ont été difficiles. */
+function speakingChallenge(st, today) {
+  const ab = ensureAbility(st.profile, today).ability;
+  const recent = st.sessions.filter((x) => !x.analysisFailed).slice(-4);
+  const rate = recent.length >= 2 ? recent.filter((x) => x.objectiveAchieved).length / recent.length : null;
+  return { level: describeTheta(ab.domains.speaking.theta).level, challenge: challengeLevel(ab.domains.speaking.theta, rate) };
 }
 
 export default function TalkTab({ state, persist, today, goTab, setLive, dueCount, todayMin, view, setView, launch, setLaunch, openUnit }) {
@@ -62,6 +80,8 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const [reveal, setReveal] = useState(null);
   const [liveTitle, setLiveTitle] = useState("");
   const [liveGoals, setLiveGoals] = useState([]);
+  const [prep, setPrep] = useState(null);
+  const [prepLeft, setPrepLeft] = useState(60);
   const [diagStart, setDiagStart] = useState("hub");
   const nextResolverRef = useRef(null);
 
@@ -96,6 +116,39 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     []
   );
 
+  // Écran allumé pendant une séance (sinon le téléphone se met en veille en pleine conversation).
+  useEffect(() => {
+    if (!live || typeof navigator === "undefined" || !navigator.wakeLock) return undefined;
+    let lock = null;
+    let cancelled = false;
+    const acquire = async () => {
+      try {
+        if (document.visibilityState === "visible") lock = await navigator.wakeLock.request("screen");
+        if (cancelled && lock) lock.release();
+      } catch {
+        /* refusé ou non pris en charge */
+      }
+    };
+    acquire();
+    const onVis = () => {
+      if (document.visibilityState === "visible") acquire();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
+      if (lock) lock.release().catch(() => {});
+    };
+  }, [live]);
+
+  // Minute de préparation avant un jeu de rôle ou une mission.
+  useEffect(() => {
+    if (view !== "prep") return undefined;
+    setPrepLeft(60);
+    const t = setInterval(() => setPrepLeft((x) => (x > 0 ? x - 1 : 0)), 1000);
+    return () => clearInterval(t);
+  }, [view]);
+
   // Actions lancées depuis les autres onglets (plan du jour, parcours).
   useEffect(() => {
     if (!launch || phase !== "idle") return;
@@ -103,12 +156,14 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     setLaunch(null);
     if (l.type === "mission") {
       const unit = UNITS.find((u) => u.id === l.unitId);
-      if (unit) startSession({ module: missionModule(unit) });
+      if (unit) prepareMission(unit);
     } else if (l.type === "free") startSession();
     else if (l.type === "story") startStory();
     else if (l.type === "drills") startStory("drills");
     else if (l.type === "listen") setView("listen");
     else if (l.type === "recap") setView("recap");
+    else if (l.type === "fluency") setView("fluency");
+    else if (l.type === "check") setView("check");
     else if (l.type === "diag") {
       setDiagStart("hub");
       setView("diag");
@@ -143,6 +198,8 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     }
     setPhase("listening");
     setLatency(null);
+    // Petite vibration : le micro est ouvert, à toi de parler.
+    if (modeRef.current === "voice" && typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(25);
     if (modeRef.current === "voice" && speechInput && useRecorder) {
       const rec = recordTurn({
         silenceMs: opts.silenceMs || s.settings.silenceMs,
@@ -238,9 +295,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
       .filter((v) => v.status === "to_verify_live")
       .slice(0, 6)
       .map((v) => ({ id: v.id, word: v.word, meaningFr: v.meaningFr }));
-    const weak = buildWeaknessProfile({ sessions: s.sessions, errors: s.errors, vocabCards: s.profile.vocabCards || [] });
+    const weak = buildWeaknessProfile({ sessions: s.sessions, errors: s.errors, vocabCards: s.profile.vocabCards || [], pronunciation: s.profile.pronunciation || [] });
     const sessionTheme = opts.theme || theme;
-    const coachSystem = buildCoachSystem({ persona, correctionMode: s.settings.correctionMode, theme: sessionTheme, module, level: s.profile.level, targets, vocab, focus: coachFocus(weak) });
+    const zone = speakingChallenge(s, today);
+    const coachSystem = buildCoachSystem({ persona, correctionMode: s.settings.correctionMode, theme: sessionTheme, module, level: zone.level, targets, vocab, focus: coachFocus(weak), challenge: zone.challenge });
 
     runningRef.current = true;
     setKind("session");
@@ -343,11 +401,11 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
       let story;
       try {
         if (variant === "drills") {
-          const weak = buildWeaknessProfile({ sessions: s.sessions, errors: s.errors, vocabCards: s.profile.vocabCards || [] });
+          const weak = buildWeaknessProfile({ sessions: s.sessions, errors: s.errors, vocabCards: s.profile.vocabCards || [], pronunciation: s.profile.pronunciation || [] });
           story = await generateDrills({
             apiKey: s.settings.apiKey,
             model: s.settings.model,
-            level: s.profile.level,
+            level: speakingChallenge(s, today).level,
             focus: weak.top.map((w) => `${w.title} (${w.advice})`),
             words: weak.gaps.slice(0, 6).map((g) => g.word),
             signal: controller.signal,
@@ -356,7 +414,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           story = await generateStory({
             apiKey: s.settings.apiKey,
             model: s.settings.model,
-            level: s.profile.level,
+            level: speakingChallenge(s, today).level,
             brief: theme.brief,
             targets,
             seed: String(Date.now()).slice(-6),
@@ -399,11 +457,13 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     await finishSession({ utterances, aiTurns, module, targets, vocab, translation: true, mode: variant });
   }
 
-  async function finishSession({ utterances, aiTurns, module, targets, vocab, translation = false, mode = null }) {
+  async function finishSession({ utterances, aiTurns, module, targets, vocab, translation = false, mode = null, retryOf = null }) {
     const s = stateRef.current;
     if (utterances.length > 0) {
       setPhase("analyzing");
-      const sessionId = String(Date.now());
+      setLive(true);
+      const sessionId = retryOf ? retryOf.sessionId : String(Date.now());
+      const addSpoken = retryOf ? 0 : null;
       const { spokenMs, wordCount, avgLatencyMs } = summarize(utterances);
       try {
         const analysis = await callGemini({
@@ -437,7 +497,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           });
           updatedVocab = updatedVocab.slice(-300);
           const updatedSessions = [
-            ...prev.sessions,
+            ...prev.sessions.filter((x) => !(retryOf && x.id === retryOf.sessionId)),
             {
               id: sessionId,
               date: new Date().toISOString(),
@@ -462,30 +522,57 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           if (skills && lvl) profile = recordSkillSnapshot(profile, { date: today, kind: "session", level: lvl, skills });
           return {
             ...prev,
-            profile: markDay(markActivity(
-              {
-                ...profile,
-                totalSpokenMs: (prev.profile.totalSpokenMs || 0) + spokenMs,
-                strengths: [...new Set([...(prev.profile.strengths || []), ...(analysis.strengths || [])])].slice(-12),
-                vocabCards: updatedVocab,
-              },
-              today
-            ), translation ? "story" : "speak", today),
+            profile: (() => {
+              let pr = markDay(markActivity(
+                {
+                  ...profile,
+                  totalSpokenMs: (prev.profile.totalSpokenMs || 0) + (addSpoken === 0 ? 0 : spokenMs),
+                  strengths: [...new Set([...(prev.profile.strengths || []), ...(analysis.strengths || [])])].slice(-12),
+                  vocabCards: updatedVocab,
+                },
+                today
+              ), translation ? "story" : "speak", today);
+              // Niveau continu : la séance rapproche l'estimation orale du niveau observé, et informe un peu grammaire et vocabulaire.
+              const lvl = normalizeLevel(analysis.level);
+              if (wordCount >= 30 && lvl) {
+                const w = Math.min(1, wordCount / 150) * (translation ? 0.6 : 1);
+                const label = `${translation ? "Traduction orale" : "Séance orale"} : niveau observé ${lvl}`;
+                pr = applyObservation(pr, "speaking", oralTheta(skills, lvl), w, label, today);
+                if (skills && skills.grammar) pr = applyObservation(pr, "grammar", abLevelIdx(skills.grammar), w * 0.35, label, today);
+                if (skills && skills.vocabulary) pr = applyObservation(pr, "vocabulary", abLevelIdx(skills.vocabulary), w * 0.35, label, today);
+              }
+              return pr;
+            })(),
             sessions: updatedSessions,
             errors: updatedErrors,
+            pendingAnalysis: retryOf ? null : prev.pendingAnalysis || null,
           };
         });
         setDebrief({ kind: "session", analysis, spokenMs, wordCount, avgLatencyMs, metrics, prevMetrics, structure, structureKeys, gaps, translation });
       } catch (e) {
+        const pending = {
+          sessionId,
+          date: retryOf ? retryOf.date : new Date().toISOString(),
+          utterances: utterances.map((u) => ({ transcript: u.transcript, latencyMs: u.latencyMs ?? null, durationMs: u.durationMs || 0 })),
+          aiTurns,
+          module,
+          targets,
+          vocab,
+          translation,
+          mode: mode || theme.id,
+        };
         persist((prev) => ({
           ...prev,
-          profile: markActivity({ ...prev.profile, totalSpokenMs: (prev.profile.totalSpokenMs || 0) + spokenMs }, today),
-          sessions: [
-            ...prev.sessions,
-            { id: sessionId, date: new Date().toISOString(), mode: theme.id, objectiveId: module.id, objectiveAchieved: false, spokenMs, wordCount, avgLatencyMs, errorCount: 0, pillars: null, analysisFailed: true },
-          ].slice(-150),
+          profile: retryOf ? prev.profile : markActivity({ ...prev.profile, totalSpokenMs: (prev.profile.totalSpokenMs || 0) + spokenMs }, today),
+          sessions: retryOf
+            ? prev.sessions
+            : [
+                ...prev.sessions,
+                { id: sessionId, date: pending.date, mode: pending.mode, objectiveId: module.id, objectiveAchieved: false, spokenMs, wordCount, avgLatencyMs, errorCount: 0, pillars: null, analysisFailed: true },
+              ].slice(-150),
+          pendingAnalysis: pending,
         }));
-        setErrMsg(`Séance enregistrée, mais l'analyse a échoué : ${e.message || e}`);
+        setErrMsg(`Ta séance est conservée, mais l'analyse a échoué : ${e.message || e} Tu peux la relancer depuis l'accueil.`);
       }
     }
     setPhase("idle");
@@ -546,6 +633,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         const updatedVocab = reconcileVocabCards(prev.profile.vocabCards || [], analysis.newWords || [], [], utterances, today);
         let profile = saveSection(prev.profile, "speaking", summary, today);
         profile = { ...profile, totalSpokenMs: (prev.profile.totalSpokenMs || 0) + spokenMs, vocabCards: updatedVocab };
+        profile = applyMeasure(profile, "speaking", oralTheta(skills, lvl), `Bilan, oral : ${lvl}`, today);
         profile = markActivity(profile, today);
         const fin = finalizeDiagnostic(profile, today);
         return { ...prev, profile: fin.profile, errors: updatedErrors };
@@ -695,7 +783,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     const pri = (a.priorities || []).slice(0, 3);
     const st = debrief.structure || { verdictFr: "", examples: [] };
     const bv = a.betterVersion && a.betterVersion.better ? a.betterVersion : null;
-    const weakNext = buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [] });
+    const weakNext = buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [], pronunciation: state.profile.pronunciation || [] });
     const m = debrief.metrics;
     return (
       <div className="ag-debrief">
@@ -709,6 +797,25 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           {debrief.translation ? "Traduction" : "Objectif"} <em>{a.objectiveAchieved ? "atteint." : "pas encore atteint."}</em>
         </h1>
         <p className="ag-sub">{a.objectiveFeedbackFr}</p>
+        {(() => {
+          const abD = state.profile.ability;
+          if (!abD) return null;
+          const sp = describeTheta(abD.domains.speaking.theta);
+          const lastLog = [...abD.log].reverse().find((e) => e.domain === "speaking" && e.date === today);
+          return (
+            <div className="ag-levelline">
+              <span>Ton oral</span>
+              <b>{sp.level}</b>
+              <div className="ag-bar gold" style={{ flex: 1 }}>
+                <i style={{ width: `${sp.pct}%` }} />
+              </div>
+              <span className={lastLog && lastLog.delta > 0 ? "up" : lastLog && lastLog.delta < 0 ? "down" : ""}>
+                {sp.pct} % vers {sp.next}
+                {lastLog ? ` (${lastLog.delta > 0 ? "+" : ""}${String(lastLog.delta).replace(".", ",")})` : ""}
+              </span>
+            </div>
+          );
+        })()}
 
         {pri.length ? (
           <section className="ag-sec">
@@ -778,7 +885,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
               <div className="now big">{bv.better}</div>
               <p className="ag-note" style={{ margin: "6px 0 0" }}>{bv.whyFr}</p>
             </div>
-            <Shadow target={bv.better} settings={state.settings} />
+            <Shadow target={bv.better} settings={state.settings} onPronunciation={savePronunciation} />
           </section>
         ) : null}
 
@@ -835,6 +942,98 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     );
   }
 
+  if (view === "prep" && prep) {
+    const weakP = buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [], pronunciation: state.profile.pronunciation || [] });
+    const frames = prepFrames(weakP);
+    const words = weakP.gaps.slice(0, 4).map((g) => g.word);
+    const go = () => {
+      const fn = prep.start;
+      setView("home");
+      setPrep(null);
+      fn();
+    };
+    return (
+      <div>
+        <div className="ag-row between" style={{ marginTop: 14 }}>
+          <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={() => { setPrep(null); setView("home"); }}>
+            Retour
+          </button>
+          <span className="ag-kicker">Préparation · {prepLeft} s</span>
+        </div>
+        <div className="ag-kicker gold" style={{ marginTop: 18 }}>{prep.kicker}</div>
+        <h1 className="ag-title" style={{ marginTop: 6 }}>{prep.title}</h1>
+        <p className="ag-sub">Une minute pour organiser tes idées : la recherche montre qu'une courte préparation rend la parole plus fluide et plus juste. Pense aux idées, pas aux phrases complètes.</p>
+        <div className="ag-goals">
+          <div className="ag-kicker">Tes objectifs</div>
+          {prep.objectives.map((o, k) => (
+            <p key={k}>
+              <span>{k + 1}</span>
+              {o}
+            </p>
+          ))}
+        </div>
+        <div className="ag-card ag-frames" style={{ marginTop: 12 }}>
+          <div className="ag-kicker">Formules à placer</div>
+          {frames.map((f) => (
+            <p key={f}>{f}</p>
+          ))}
+          {words.length ? (
+            <>
+              <div className="ag-kicker" style={{ marginTop: 12 }}>Mots qui t'ont manqué, à réemployer</div>
+              <div className="ag-chipsel">
+                {words.map((w) => (
+                  <span className="ag-chip" key={w}>{w}</span>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+        <button className="ag-btn" style={{ width: "100%", marginTop: 14 }} onClick={go}>
+          {prepLeft > 0 ? "Je suis prêt" : "C'est l'heure : commencer"}
+        </button>
+      </div>
+    );
+  }
+
+  if (view === "check") {
+    return <WeeklyCheck state={state} persist={persist} today={today} onClose={() => setView("home")} />;
+  }
+
+  if (view === "fluency") {
+    return (
+      <FluencyDrill
+        state={state}
+        onClose={() => setView("home")}
+        onDone={(rounds, topic) =>
+          persist((prev) => ({
+            ...prev,
+            profile: markDay(
+              {
+                ...markActivity(prev.profile, today),
+                totalSpokenMs: (prev.profile.totalSpokenMs || 0) + rounds.reduce((a, r) => a + r.seconds * 1000, 0),
+                fluencyRuns: [...(prev.profile.fluencyRuns || []), { date: today, topic: topic ? topic.id : "", wpm: rounds.map((r) => (r.metrics ? r.metrics.wpm : null)), fillers: rounds.map((r) => (r.metrics ? r.metrics.fillersPer100 : null)) }].slice(-30),
+              },
+              "speak",
+              today
+            ),
+          }))
+        }
+        onAnalyze={(rounds, topic) => {
+          const lastR = rounds[rounds.length - 1];
+          setView("home");
+          finishSession({
+            utterances: [{ transcript: lastR.transcript, durationMs: lastR.seconds * 1000, latencyMs: null }],
+            aiTurns: [topic.en],
+            module: fluencyModule(topic),
+            targets: [],
+            vocab: [],
+            mode: "fluency",
+          });
+        }}
+      />
+    );
+  }
+
   if (view === "roles") {
     const goals = state.settings.goals || [];
     return (
@@ -850,7 +1049,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         </h1>
         <p className="ag-sub">Le coach joue son rôle sans t'aider. À la fin, tu as l'analyse complète : structure, mots manquants, erreurs.</p>
         {rankScenarios(goals).map((sc) => (
-          <button key={sc.id} className="ag-unit" onClick={() => { setView("home"); startRoleplay(sc); }}>
+          <button key={sc.id} className="ag-unit" onClick={() => startRoleplay(sc)}>
             <div className="top">
               <span>{sc.level}</span>
               <span>{goals.includes(sc.goal) ? "pour tes objectifs" : ""}</span>
@@ -911,9 +1110,16 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const diagInfo = state.profile.diag || { draft: null, history: [] };
   const measured = diagInfo.history.length ? diagInfo.history[diagInfo.history.length - 1].level : null;
   const weakTopics = diagInfo.history.length ? diagInfo.history[diagInfo.history.length - 1].weakTopics || {} : {};
-  const weak = buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [] });
+  const weak = buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [], pronunciation: state.profile.pronunciation || [] });
   const path = buildPath({ courseProgress: state.profile.courseProgress, sessions: state.sessions, learning: state.profile.learning, measuredLevel: measured, weakTopics, boost: unitBoost(weak) });
-  const plan = buildDailyPlan({ dueCount, path, learning: state.profile.learning, today, hasBaseline: rigorous, reason: unitReason(weak, path.current.unit.id), hasWeakness: weak.top.length > 0 });
+  const fluencyFocus = weak.top.slice(0, 2).some((w) => w.metricKey === "wpm" || w.metricKey === "fillersPer100");
+  const ab = ensureAbility(state.profile, today).ability;
+  const thetas = DOMAINS.map((d) => ab.domains[d.key].theta);
+  const weakest = weakestDomain(ab);
+  const priority = Math.max(...thetas) - Math.min(...thetas) >= 0.3 ? weakest.key : null;
+  const todayLog = ((state.profile.learning || {}).dayLog || {})[today] || {};
+  const overall = describeTheta(overallTheta(ab));
+  const plan = buildDailyPlan({ dueCount, path, learning: state.profile.learning, today, hasBaseline: rigorous, reason: unitReason(weak, path.current.unit.id), hasWeakness: weak.top.length > 0, fluencyFocus, checkDue: abilityCheckDue(ab, today) || Boolean(todayLog.check), priority });
   const scenarios = rankScenarios(state.settings.goals || []);
   const next = plan.next;
 
@@ -922,15 +1128,52 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     if (step.id === "review") goTab("review");
     else if (step.id === "learn") openUnit(path.current.unit.id, step.action);
     else if (step.id === "speak") {
-      if (step.action && step.action.type === "mission") startSession({ module: missionModule(path.current.unit) });
+      if (step.action && step.action.type === "mission") prepareMission(path.current.unit);
+      else if (step.action && step.action.type === "fluency") setView("fluency");
       else startSession();
     } else if (step.id === "listen") setView("listen");
     else if (step.id === "drills") startStory("drills");
+    else if (step.id === "check") setView("check");
     else if (step.id === "story") startStory();
   }
 
+  async function retryAnalysis() {
+    const p = stateRef.current.pendingAnalysis;
+    if (!p || !requireKey()) return;
+    setErrMsg("");
+    await finishSession({ ...p, retryOf: p });
+  }
+
   function startRoleplay(sc) {
-    startSession({ module: scenarioModule(sc), theme: scenarioTheme(sc), title: sc.title, objectives: sc.objectives });
+    setPrep({
+      kicker: "Jeu de rôle",
+      title: sc.title,
+      context: sc.context,
+      objectives: sc.objectives,
+      start: () => startSession({ module: scenarioModule(sc), theme: scenarioTheme(sc), title: sc.title, objectives: sc.objectives }),
+    });
+    setView("prep");
+  }
+
+  function prepareMission(unit) {
+    setPrep({
+      kicker: `Mission · ${unit.title}`,
+      title: unit.mission.title,
+      context: unit.mission.brief,
+      objectives: [unit.mission.brief, unit.mission.criteria],
+      start: () => startSession({ module: missionModule(unit), title: unit.mission.title, objectives: [unit.mission.brief] }),
+    });
+    setView("prep");
+  }
+
+  function savePronunciation(out) {
+    persist((prev) => ({
+      ...prev,
+      profile: {
+        ...markActivity(prev.profile, today),
+        pronunciation: [...(prev.profile.pronunciation || []), { date: today, score: out.score, words: out.words.map((w) => w.word) }].slice(-60),
+      },
+    }));
   }
 
   return (
@@ -954,6 +1197,23 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             ? `Encore ${remaining} min pour tenir ton objectif du jour.`
             : "Objectif du jour atteint. Tout ce que tu fais en plus compte."}
       </p>
+
+      {state.pendingAnalysis ? (
+        <div className="ag-card ag-hero">
+          <div className="ag-kicker gold">Analyse en attente</div>
+          <p className="ag-p" style={{ marginTop: 6 }}>
+            Ta séance de {state.pendingAnalysis.utterances.reduce((a, u) => a + u.transcript.split(/\s+/).length, 0)} mots est conservée, mais son analyse n'a pas abouti.
+          </p>
+          <div className="ag-row">
+            <button className="ag-btn" onClick={retryAnalysis}>
+              Relancer l'analyse
+            </button>
+            <button className="ag-btn ghost" onClick={() => persist((prev) => ({ ...prev, pendingAnalysis: null }))}>
+              Abandonner
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {!rigorous ? (
         <div className="ag-card ag-hero">
@@ -986,6 +1246,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
               <span className="tx">
                 <b>{st.title}</b>
                 <i>{st.detail}</i>
+                {st.priority ? <i className="prio">Priorité : {weakest.label.toLowerCase()}, ton domaine le plus faible</i> : null}
               </span>
               <span className="mn">{st.optional ? "en plus" : `${st.minutes} min`}</span>
             </button>
@@ -1023,6 +1284,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         <button onClick={() => setView("roles")}>
           <b>Jeux de rôle</b>
           <i>Entretien, réunion, négociation : trois objectifs à atteindre</i>
+        </button>
+        <button onClick={() => setView("fluency")}>
+          <b>Fluidité 3-2-1</b>
+          <i>Le même sujet en 2 min, 1 min 30 puis 1 min, avec corrections entre les tours</i>
         </button>
         <button onClick={() => setView("listen")}>
           <b>Écoute du jour</b>
@@ -1062,8 +1327,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
       {rigorous ? (
         <button className="ag-reco" style={{ marginTop: 4 }} onClick={() => { setDiagStart("hub"); setView("diag"); }}>
           <span className="k">Bilan</span>
-          <span className="t">Niveau mesuré : {measured}</span>
-          <span className="m">refaire</span>
+          <span className="t">
+            Niveau {overall.level} · {overall.pct} % vers {overall.next}
+          </span>
+          <span className="m">bilan</span>
         </button>
       ) : null}
 

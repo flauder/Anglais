@@ -3,6 +3,7 @@ import { markActivity, shuffleExercise, updateCourseProgress, buildWordCard, wor
 import { STAGES, UNITS, ALL_LESSONS, lessonById, buildPath, unitProgress, nextUnitAction, markDay, bumpDay } from "../units.js";
 import { canSpeak, speak, cancelSpeech } from "../speech.js";
 import { buildWeaknessProfile, unitBoost, unitReason } from "../weakness.js";
+import { applyItems, levelIdx } from "../ability.js";
 
 function Quiz({ lesson, onFinish, onClose }) {
   const [items] = useState(() => lesson.exercises.map((ex) => shuffleExercise(ex)));
@@ -95,7 +96,7 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
   const diag = state.profile.diag || { history: [] };
   const lastDiag = diag.history[diag.history.length - 1] || null;
 
-  const weak = useMemo(() => buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [] }), [state.sessions, state.errors, state.profile.vocabCards]);
+  const weak = useMemo(() => buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [], pronunciation: state.profile.pronunciation || [] }), [state.sessions, state.errors, state.profile.vocabCards, state.profile.pronunciation]);
   const path = useMemo(
     () =>
       buildPath({
@@ -124,14 +125,20 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
   const unit = UNITS.find((u) => u.id === unitId) || null;
   const validatedCount = path.rows.filter((r) => r.p.validated).length;
 
+  const VOCAB_LESSONS = ["les_faux_amis", "les_phrasal", "les_calques"];
+
   function finishQuiz(lessonId, pct) {
+    const lesson = lessonById(lessonId);
+    const right = Math.round((pct / 100) * 5);
+    const items = Array.from({ length: 5 }, (_, k) => ({ b: levelIdx(lesson.level), correct: k < right, guess: 0.5 }));
+    const domain = VOCAB_LESSONS.includes(lessonId) ? "vocabulary" : "grammar";
     persist((prev) => ({
       ...prev,
-      profile: bumpDay(
+      profile: applyItems(bumpDay(
         markDay({ ...markActivity(prev.profile, today), courseProgress: updateCourseProgress(prev.profile.courseProgress, lessonId, pct, today) }, "learn", today),
         today,
         { lessons: 1, lessonsPassed: pct >= 80 ? 1 : 0 }
-      ),
+      ), domain, items, `Exercices « ${lesson.title} » : ${pct} %`, today),
     }));
   }
 

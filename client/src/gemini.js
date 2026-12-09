@@ -126,59 +126,102 @@ const HINTS = {
   503: "Gemini est surchargé. Réessaie dans un instant.",
 };
 
-function thinkingConfigFor(model) {
-  if (/2\.5-pro/i.test(model)) return { thinkingBudget: 512 };
-  if (/2\.5-flash/i.test(model)) return { thinkingBudget: 0 };
-  return null;
+/* Paramètres selon la génération du modèle.
+   Gemini 3.x : la température est ignorée et sera refusée à terme ; la profondeur de réflexion se règle
+   avec thinkingLevel (minimal, low, medium, high) et ses jetons s'ajoutent à la sortie : marge large. */
+export function isGemini3(model) {
+  return /gemini-3/i.test(model || "");
+}
+
+export function buildGenerationConfig({ model, jsonSchema, temperature = 0.75, thinking = null, maxTokens = null }) {
+  const g3 = isGemini3(model);
+  const cfg = {};
+  if (g3) {
+    cfg.maxOutputTokens = maxTokens || (jsonSchema ? 16384 : 4096);
+    const level = thinking || (jsonSchema ? "low" : "minimal");
+    cfg.thinkingConfig = { thinkingLevel: level };
+  } else {
+    cfg.temperature = jsonSchema ? 0.2 : temperature;
+    cfg.maxOutputTokens = maxTokens || (/2\.5-pro/i.test(model) ? 8192 : jsonSchema ? 6144 : 1024);
+    if (/2\.5-pro/i.test(model)) cfg.thinkingConfig = { thinkingBudget: 512 };
+    else if (/2\.5-flash/i.test(model)) cfg.thinkingConfig = { thinkingBudget: 0 };
+  }
+  if (jsonSchema) {
+    cfg.responseMimeType = "application/json";
+    cfg.responseSchema = jsonSchema;
+  }
+  return cfg;
+}
+
+/* Extrait l'objet JSON d'une réponse (blocs de code, texte autour). */
+export function parseJsonLoose(text) {
+  const clean = String(text || "").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  try {
+    return JSON.parse(clean);
+  } catch {
+    const a = clean.indexOf("{");
+    const b = clean.lastIndexOf("}");
+    if (a > -1 && b > a) return JSON.parse(clean.slice(a, b + 1));
+    throw new Error("json");
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function callGemini({ apiKey, model, system, contents, jsonSchema, temperature = 0.75, signal }) {
+export async function callGemini({ apiKey, model, system, contents, jsonSchema, temperature = 0.75, thinking = null, signal }) {
   const key = (apiKey || "").trim();
   if (!key) throw new Error("Clé API Gemini manquante. Renseigne-la dans Réglages.");
   const chosen = model || MODELS[0];
-
-  const generationConfig = {
-    temperature: jsonSchema ? 0.2 : temperature,
-    // Les modèles qui réfléchissent consomment des jetons de sortie : marge large pour ne pas tronquer.
-    maxOutputTokens: /2\.5-pro/i.test(chosen) || (/gemini-3/i.test(chosen) && !/lite/i.test(chosen)) ? 8192 : jsonSchema ? 6144 : 1024,
-  };
-  const thinking = thinkingConfigFor(chosen);
-  if (thinking) generationConfig.thinkingConfig = thinking;
-  if (jsonSchema) {
-    generationConfig.responseMimeType = "application/json";
-    generationConfig.responseSchema = jsonSchema;
-  }
-  const body = JSON.stringify({ contents, systemInstruction: { parts: [{ text: system }] }, generationConfig });
   const url = `${API_ROOT}/${encodeURIComponent(chosen)}:generateContent`;
 
-  async function attempt(useQueryKey) {
+  async function post(generationConfig, useQueryKey = false) {
+    const body = JSON.stringify({ contents, systemInstruction: { parts: [{ text: system }] }, generationConfig });
     return fetch(useQueryKey ? `${url}?key=${encodeURIComponent(key)}` : url, {
       method: "POST",
-      headers: useQueryKey
-        ? { "Content-Type": "application/json" }
-        : { "Content-Type": "application/json", "x-goog-api-key": key },
+      headers: useQueryKey ? { "Content-Type": "application/json" } : { "Content-Type": "application/json", "x-goog-api-key": key },
       body,
       signal,
     });
   }
 
-  let res;
-  try {
+  async function send(generationConfig) {
+    let res;
     try {
-      res = await attempt(false);
+      try {
+        res = await post(generationConfig);
+      } catch (err) {
+        if (err && err.name === "AbortError") throw err;
+        res = await post(generationConfig, true);
+      }
+      // Surcharge ou quota momentané : deux nouvelles tentatives espacées.
+      for (const wait of [1500, 4000]) {
+        if (![429, 500, 503].includes(res.status)) break;
+        await sleep(wait);
+        res = await post(generationConfig);
+      }
     } catch (err) {
-      if (err && err.name === "AbortError") throw err;
-      res = await attempt(true);
+      if (err && err.name === "AbortError") throw new Error("Requête Gemini interrompue.");
+      throw new Error("Connexion à Gemini impossible. Vérifie ton réseau.");
     }
-    if ([429, 500, 503].includes(res.status)) {
-      await sleep(1500);
-      res = await attempt(false);
+    return res;
+  }
+
+  let config = buildGenerationConfig({ model: chosen, jsonSchema, temperature, thinking });
+  let res = await send(config);
+
+  // Paramètre de réflexion refusé par ce modèle : on réessaie sans.
+  if (res.status === 400 && config.thinkingConfig) {
+    let detail = "";
+    try {
+      detail = JSON.stringify(await res.clone().json());
+    } catch {
+      /* corps non JSON */
     }
-  } catch (err) {
-    if (err && err.name === "AbortError") throw new Error("Requête Gemini interrompue.");
-    throw new Error("Connexion à Gemini impossible. Vérifie ton réseau.");
+    if (/think/i.test(detail)) {
+      const { thinkingConfig, ...rest } = config;
+      config = rest;
+      res = await send(config);
+    }
   }
 
   if (!res.ok) {
@@ -192,21 +235,37 @@ export async function callGemini({ apiKey, model, system, contents, jsonSchema, 
     throw new Error(`${HINTS[res.status] || `Erreur Gemini (${res.status}).`}${detail ? ` ${detail}` : ""}`.trim());
   }
 
-  const data = await res.json();
-  const candidate = data && data.candidates && data.candidates[0];
-  const parts = (candidate && candidate.content && candidate.content.parts) || [];
-  const text = parts.map((p) => p.text || "").join("").trim();
-  if (!text) {
-    const reason = (data && data.promptFeedback && data.promptFeedback.blockReason) || (candidate && candidate.finishReason);
+  const read = async (r) => {
+    const data = await r.json();
+    const candidate = data && data.candidates && data.candidates[0];
+    const parts = (candidate && candidate.content && candidate.content.parts) || [];
+    const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+    return { data, candidate, text, finish: candidate && candidate.finishReason };
+  };
+
+  let out = await read(res);
+  if (!out.text) {
+    const reason = (out.data && out.data.promptFeedback && out.data.promptFeedback.blockReason) || out.finish;
     throw new Error(reason ? `Gemini n'a pas produit de réponse (${reason}).` : "Réponse vide de Gemini.");
   }
-  if (!jsonSchema) return text;
+  if (!jsonSchema) return out.text;
 
-  const clean = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   try {
-    return JSON.parse(clean);
+    return parseJsonLoose(out.text);
   } catch {
-    throw new Error("Gemini a renvoyé une réponse tronquée. Réessaie, ou choisis un autre modèle.");
+    // Réponse coupée : une seconde tentative avec moins de réflexion et plus de place.
+    if (isGemini3(chosen)) {
+      const retry = await send(buildGenerationConfig({ model: chosen, jsonSchema, thinking: "minimal", maxTokens: 32768 }));
+      if (retry.ok) {
+        out = await read(retry);
+        try {
+          return parseJsonLoose(out.text);
+        } catch {
+          /* on signale l'échec plus bas */
+        }
+      }
+    }
+    throw new Error("Gemini a renvoyé une réponse tronquée. Réessaie, ou choisis un autre modèle dans Réglages.");
   }
 }
 
@@ -362,11 +421,97 @@ export async function generateListening({ apiKey, model, level, interests = [], 
   return out;
 }
 
+/* Corrections rapides entre deux tours de fluidité (corriger avant de répéter, pour ne pas ancrer l'erreur). */
+export const FEEDBACK_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    corrections: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: { said: { type: "STRING" }, better: { type: "STRING" }, whyFr: { type: "STRING" } },
+        required: ["said", "better", "whyFr"],
+      },
+    },
+    tipFr: { type: "STRING" },
+  },
+  required: ["corrections", "tipFr"],
+};
+
+export async function quickFeedback({ apiKey, model, topic, transcript, level, signal }) {
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "minimal",
+    jsonSchema: FEEDBACK_SCHEMA,
+    system:
+      "A French-speaking professional learning English just gave a timed spoken monologue (speech-recognition transcript, so ignore punctuation and capitalisation). " +
+      `His level is about ${level}. Pick the three most useful corrections he can apply in his next attempt on the same topic: real errors first, then clumsy or French-like structures. ` +
+      "said: his exact words (at most 20 words); better: the natural corrected version; whyFr: one short French explanation. " +
+      "tipFr: one French sentence on how to structure the next attempt better. Never invent words he did not say.",
+    contents: [{ role: "user", parts: [{ text: `Topic: ${topic}\nTranscript: ${transcript}` }] }],
+  });
+  return {
+    corrections: ((raw && raw.corrections) || []).filter((c) => c && c.said && c.better).slice(0, 3),
+    tipFr: String((raw && raw.tipFr) || ""),
+  };
+}
+
+/* Prononciation : Gemini écoute l'enregistrement et le compare à la phrase visée. Résultat indicatif. */
+export const PRON_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    score: { type: "INTEGER" },
+    transcript: { type: "STRING" },
+    verdictFr: { type: "STRING" },
+    prosodyFr: { type: "STRING" },
+    words: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: { word: { type: "STRING" }, issueFr: { type: "STRING" }, tipFr: { type: "STRING" } },
+        required: ["word", "issueFr", "tipFr"],
+      },
+    },
+  },
+  required: ["score", "transcript", "verdictFr", "prosodyFr", "words"],
+};
+
+export async function analyzePronunciation({ apiKey, model, wavBase64, target, signal }) {
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "low",
+    jsonSchema: PRON_SCHEMA,
+    system:
+      "You are an English pronunciation coach for a French native speaker. Listen carefully to the recording, in which he tries to say the target sentence. " +
+      "score: intelligibility and accuracy from 0 to 100 (90+ near-native, 75 clearly understandable with a French accent, 60 effort needed, below 50 often unintelligible). Judge only what you actually hear. " +
+      "transcript: what he actually said. verdictFr: one French sentence. prosodyFr: one French sentence on word stress, rhythm and intonation. " +
+      "words: up to 4 words he mispronounced, with issueFr (what was wrong, e.g. th prononcé s, h muet, voyelle trop courte, accent tonique mal placé) and tipFr (how to fix it, concretely, in French). Empty list if pronunciation is good. Never comment on his accent if he is understandable.",
+    contents: [
+      {
+        role: "user",
+        parts: [{ inlineData: { mimeType: "audio/wav", data: wavBase64 } }, { text: `Target sentence: ${target}` }],
+      },
+    ],
+  });
+  const score = Math.max(0, Math.min(100, Math.round(Number(raw && raw.score) || 0)));
+  return {
+    score,
+    transcript: String((raw && raw.transcript) || ""),
+    verdictFr: String((raw && raw.verdictFr) || ""),
+    prosodyFr: String((raw && raw.prosodyFr) || ""),
+    words: ((raw && raw.words) || []).filter((w) => w && w.word).slice(0, 4),
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Prompts                                                             */
 /* ------------------------------------------------------------------ */
 
-export function buildCoachSystem({ persona, correctionMode, theme, module, level, targets, vocab, focus = "" }) {
+export function buildCoachSystem({ persona, correctionMode, theme, module, level, targets, vocab, focus = "", challenge = "" }) {
   const weak = module.targetCategories.map((k) => CATEGORIES[k]).join(", ");
   const targetsSummary = targets.map((t) => `${t.ruleKey} (target: "${t.correctText}")`).join(" ; ");
   const vocabSummary = vocab.map((v) => `"${v.word}"`).join(", ");
@@ -384,6 +529,7 @@ export function buildCoachSystem({ persona, correctionMode, theme, module, level
     `Scenario context: ${theme.brief}.`,
     `Pedagogical session objective: ${module.objectivePrompt}`,
     `Current CEFR estimate: ${level}. Increase nuance and complexity when the user answers fluently.`,
+    challenge ? `DIFFICULTY: work in his zone of progress, at ${challenge}. Use your own vocabulary and sentence structures at ${challenge} (one step above his measured level), ask questions that require explaining, comparing and justifying at that level, and do not simplify unless he is clearly lost.` : "",
     `Recurring weak areas to probe indirectly: ${weak}.`,
     focus ? `COACHING FOCUS from his weakness profile (never mention it, just steer the conversation): ${focus}` : "",
     targetsSummary

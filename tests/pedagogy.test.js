@@ -589,3 +589,164 @@ test("bilan du jour : activité, progrès mesurés, points groupés par domaine,
   assert.match(txt, /Demain/);
   assert.equal(practicePace(st.profile, today), 18);
 });
+
+import { buildGenerationConfig, parseJsonLoose, isGemini3 } from "../client/src/gemini.js";
+import { prepFrames } from "../client/src/weakness.js";
+import { roundGain, ROUNDS, FLUENCY_TOPICS, fluencyModule } from "../client/src/fluency.js";
+
+test("Gemini 3 : pas de température, niveau de réflexion réglé, marge de jetons pour le JSON", () => {
+  const g3 = buildGenerationConfig({ model: "gemini-3.5-flash-lite", jsonSchema: { type: "OBJECT" } });
+  assert.equal(g3.temperature, undefined);
+  assert.equal(g3.thinkingConfig.thinkingLevel, "low");
+  assert.ok(g3.maxOutputTokens >= 16384);
+  const chat = buildGenerationConfig({ model: "gemini-3.6-flash" });
+  assert.equal(chat.thinkingConfig.thinkingLevel, "minimal");
+  assert.equal(chat.temperature, undefined);
+  const old = buildGenerationConfig({ model: "gemini-2.5-flash", temperature: 0.7 });
+  assert.equal(old.temperature, 0.7);
+  assert.equal(old.thinkingConfig.thinkingBudget, 0);
+  assert.equal(isGemini3("gemini-3.5-flash"), true);
+});
+
+test("lecture JSON tolérante : blocs de code et texte autour", () => {
+  assert.deepEqual(parseJsonLoose('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(parseJsonLoose('Voici : {"a":2} fin'), { a: 2 });
+  assert.throws(() => parseJsonLoose("{tronqué"));
+});
+
+test("analyse en attente : conservée à la migration, rejetée si vide", () => {
+  const st = P.buildInitialState("2026-12-09");
+  st.pendingAnalysis = { sessionId: "42", utterances: [{ transcript: "I work in data", latencyMs: 900, durationMs: 3000 }], aiTurns: ["Hi"], module: { id: "m", title: "t" }, targets: [], vocab: [] };
+  const m = P.migrateState(st, "2026-12-09");
+  assert.equal(m.pendingAnalysis.sessionId, "42");
+  assert.equal(m.pendingAnalysis.utterances.length, 1);
+  assert.equal(P.normalizePending({ utterances: [] }), null);
+  assert.equal(P.normalizePending({ utterances: [{ transcript: "x" }] }), null);
+});
+
+test("prononciation et fluidité : historique conservé, faiblesse de prononciation détectée", () => {
+  const st = P.buildInitialState("2026-12-09");
+  st.profile.pronunciation = [{ date: "2026-12-08", score: 58, words: ["think", "hotel"] }, { date: "2026-12-09", score: 62, words: ["think"] }];
+  st.profile.fluencyRuns = [{ date: "2026-12-09", topic: "job", wpm: [70, 82, 95], fillers: [6, 4, 3] }];
+  const m = P.migrateState(st, "2026-12-09");
+  assert.equal(m.profile.pronunciation.length, 2);
+  assert.deepEqual(m.profile.fluencyRuns[0].wpm, [70, 82, 95]);
+  const w = buildWeaknessProfile({ pronunciation: m.profile.pronunciation });
+  const pr = w.items.find((x) => x.kind === "pron");
+  assert.ok(pr && /think/.test(pr.advice));
+});
+
+test("fluidité 3-2-1 : trois tours décroissants, gain calculé, module d'analyse", () => {
+  assert.deepEqual(ROUNDS, [120, 90, 60]);
+  assert.ok(FLUENCY_TOPICS.length >= 6);
+  assert.equal(roundGain([{ metrics: { wpm: 80 } }, { metrics: { wpm: 90 } }, { metrics: { wpm: 100 } }], "wpm"), 25);
+  assert.equal(roundGain([{ metrics: null }], "wpm"), null);
+  assert.match(fluencyModule(FLUENCY_TOPICS[0]).title, /Fluidité/);
+});
+
+test("préparation : formules tirées des faiblesses de structure, puis génériques", () => {
+  const f = prepFrames({ items: [{ kind: "structure", id: "structure:no_development" }] });
+  assert.equal(f[0], "The main reason is that ...");
+  assert.equal(f.length, 4);
+  assert.equal(prepFrames(null).length, 3);
+});
+
+import * as AB from "../client/src/ability.js";
+import { nextCheckItem, applyCheckAnswer, finishCheck, CHECK_SEQUENCE } from "../client/src/weekly.js";
+import { hoursAt } from "../client/src/trajectory.js";
+
+test("niveau continu : initialisé depuis le bilan, conservé à la migration", () => {
+  const st = P.buildInitialState("2026-12-09");
+  assert.ok(st.profile.ability && st.profile.ability.domains.speaking);
+  const m = P.migrateState({ ...st, profile: { ...st.profile, ability: undefined } }, "2026-12-09");
+  assert.ok(m.profile.ability.domains.grammar.theta >= 0);
+  const kept = P.migrateState(st, "2026-12-09");
+  assert.deepEqual(kept.profile.ability.domains, st.profile.ability.domains);
+});
+
+test("niveau continu : les bonnes réponses difficiles font monter, les erreurs faciles font baisser", () => {
+  const today = "2026-12-09";
+  let p = P.buildInitialState(today).profile;
+  const t0 = p.ability.domains.grammar.theta;
+  p = AB.applyItems(p, "grammar", Array.from({ length: 5 }, () => ({ b: 4, correct: true, guess: 0.25 })), "test", today);
+  assert.ok(p.ability.domains.grammar.theta > t0);
+  const t1 = p.ability.domains.grammar.theta;
+  p = AB.applyItems(p, "grammar", Array.from({ length: 5 }, () => ({ b: 0, correct: false, guess: 0.25 })), "test", today);
+  assert.ok(p.ability.domains.grammar.theta < t1);
+  assert.ok(p.ability.log.length >= 2);
+  assert.ok(p.ability.history[today].overall > 0);
+});
+
+test("niveau continu : une séance orale rapproche l'oral du niveau observé sans le remplacer", () => {
+  const today = "2026-12-09";
+  let p = P.buildInitialState(today).profile;
+  const t0 = p.ability.domains.speaking.theta;
+  p = AB.applyObservation(p, "speaking", t0 + 2, 1, "séance", today);
+  const t1 = p.ability.domains.speaking.theta;
+  assert.ok(t1 > t0 && t1 < t0 + 2);
+});
+
+test("description du niveau : bande, pourcentage, niveau suivant", () => {
+  assert.deepEqual(AB.describeTheta(2.4), { level: "B1", next: "B1+", pct: 90, top: false });
+  assert.equal(AB.describeTheta(1.6).level, "B1");
+  assert.equal(AB.describeTheta(6.2).top, true);
+});
+
+test("rythme mesuré : pente hebdomadaire et date d'arrivée", () => {
+  const a = { domains: { grammar: { theta: 2.6, n: 30 }, vocabulary: { theta: 2.6, n: 30 }, listening: { theta: 2.6, n: 30 }, speaking: { theta: 2.6, n: 30 } }, history: {}, log: [], seen: {} };
+  const days = ["2026-10-28", "2026-11-11", "2026-11-25", "2026-12-09"];
+  days.forEach((d, i) => (a.history[d] = { overall: 2.0 + i * 0.2 }));
+  const slope = AB.weeklySlope(a, "2026-12-09");
+  assert.ok(Math.abs(slope - 0.1) < 0.02);
+  const eta = AB.measuredEta(a, "B2", "2026-12-09");
+  assert.equal(eta.reached, false);
+  assert.ok(eta.weeks >= 8 && eta.weeks <= 10);
+  assert.equal(AB.weeklySlope({ ...a, history: { "2026-12-09": { overall: 2 } } }, "2026-12-09"), null);
+});
+
+test("zone de progression : un cran au-dessus, sauf si les derniers résultats sont faibles", () => {
+  assert.equal(AB.challengeLevel(2.2), "B1+");
+  assert.equal(AB.challengeLevel(2.2, 0.9), "B1+");
+  assert.equal(AB.challengeLevel(2.2, 0.3), "B1");
+  assert.equal(AB.challengeLevel(6.4), "C1");
+});
+
+test("point hebdo : questions adaptées, pas de répétition, niveau et journal mis à jour", () => {
+  const today = "2026-12-09";
+  const before = P.buildInitialState(today).profile;
+  let p = before;
+  const answers = [];
+  CHECK_SEQUENCE.forEach((domain) => {
+    const it = nextCheckItem(p, domain, answers.map((a) => a.id), today, () => 0.1);
+    assert.ok(it, domain);
+    assert.ok(!answers.some((a) => a.id === it.id));
+    p = applyCheckAnswer(p, it, true, today);
+    answers.push({ id: it.id, domain, correct: true });
+  });
+  const fin = finishCheck(before, p, answers, today);
+  assert.equal(fin.ability.lastCheck, today);
+  assert.equal(Object.keys(fin.ability.seen).length, 8);
+  assert.ok(fin.ability.log.some((e) => e.label.startsWith("Point hebdo : 3 sur 3")));
+  assert.ok(!fin.ability.log.some((e) => e.label === "Point hebdo"));
+  assert.ok(fin.ability.domains.grammar.theta > before.ability.domains.grammar.theta);
+  const next = nextCheckItem(fin, "grammar", [], today, () => 0.1);
+  assert.ok(!Object.keys(fin.ability.seen).includes(next.id));
+  assert.equal(AB.checkDue(fin.ability, today), false);
+  assert.equal(AB.checkDue(fin.ability, "2026-12-16"), true);
+});
+
+test("trajectoire avec niveau continu : la position dans le niveau réduit les heures restantes", () => {
+  assert.equal(Math.round(hoursAt(1.5)), 375);
+  const low = projectLevels({ theta: 1.6, target: "B2", minutesPerDay: 30, today: "2026-12-09" });
+  const high = projectLevels({ theta: 2.4, target: "B2", minutesPerDay: 30, today: "2026-12-09" });
+  assert.equal(low.steps[0].level, "B1+");
+  assert.ok(high.steps[high.steps.length - 1].hours < low.steps[low.steps.length - 1].hours);
+});
+
+test("plan du jour : point hebdo quand il est dû, domaine le plus faible en premier", () => {
+  const path = buildPath({ courseProgress: {}, sessions: [], learning: {} });
+  const plan = buildDailyPlan({ dueCount: 3, path, learning: {}, today: "2026-12-09", hasBaseline: true, checkDue: true, priority: "listening" });
+  const ids = plan.steps.map((s) => s.id);
+  assert.deepEqual(ids.slice(0, 3), ["review", "check", "listen"]);
+  assert.equal(plan.steps.find((s) => s.id === "listen").priority, true);
+});

@@ -5,13 +5,14 @@ import { fmtMinutes, dayLabel } from "../format.js";
 import { canSpeak, speak } from "../speech.js";
 import SkillRadar from "../components/SkillRadar.jsx";
 import { buildWeaknessProfile } from "../weakness.js";
+import LevelPanel from "../components/LevelPanel.jsx";
 import { METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
 import { UNITS, unitProgress } from "../units.js";
 
 const TREND_LABEL = { mieux: "en progrès", "moins bien": "en recul", stable: "stable", nouveau: "nouveau", "récurrent": "récurrent", "à travailler": "à travailler" };
 
 function WeaknessPanel({ state, onOpenUnit, goTab }) {
-  const weak = useMemo(() => buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [] }), [state.sessions, state.errors, state.profile.vocabCards]);
+  const weak = useMemo(() => buildWeaknessProfile({ sessions: state.sessions, errors: state.errors, vocabCards: state.profile.vocabCards || [], pronunciation: state.profile.pronunciation || [] }), [state.sessions, state.errors, state.profile.vocabCards, state.profile.pronunciation]);
   const analysed = state.sessions.filter((x) => !x.analysisFailed && x.metrics).sort((a, b) => (a.date < b.date ? -1 : 1));
   const first = analysed.slice(0, 3);
   const last = analysed.slice(-3);
@@ -75,6 +76,38 @@ function WeaknessPanel({ state, onOpenUnit, goTab }) {
           </div>
           <p className="ag-note">Moyenne de tes trois dernières séances. Vert : niveau B2 atteint sur ce point ; or : en approche ; rouge : à travailler.</p>
         </>
+      ) : null}
+      {(state.profile.pronunciation || []).length || (state.profile.fluencyRuns || []).length ? (
+        <div className="ag-metrics" style={{ marginTop: 12 }}>
+          {(state.profile.pronunciation || []).length ? (() => {
+            const pr = state.profile.pronunciation;
+            const lastP = pr[pr.length - 1];
+            const firstP = pr[0];
+            return (
+              <div className="ag-metric" data-s={lastP.score >= 80 ? "ok" : lastP.score >= 65 ? "mid" : "low"}>
+                <span className="dot" />
+                <span className="lb">
+                  Prononciation
+                  <i>{pr.length > 1 ? `au début : ${firstP.score}` : "indicatif, analyse audio"}</i>
+                </span>
+                <b>{lastP.score}</b>
+              </div>
+            );
+          })() : null}
+          {(state.profile.fluencyRuns || []).length ? (() => {
+            const fr = state.profile.fluencyRuns[state.profile.fluencyRuns.length - 1];
+            return (
+              <div className="ag-metric" data-s="ok">
+                <span className="dot" />
+                <span className="lb">
+                  Dernière fluidité 3-2-1
+                  <i>débit tour 1 puis tour 3 (mots/min)</i>
+                </span>
+                <b>{fr.wpm[0] ?? "?"} → {fr.wpm[fr.wpm.length - 1] ?? "?"}</b>
+              </div>
+            );
+          })() : null}
+        </div>
       ) : null}
       {weak.gaps.length ? (
         <>
@@ -147,7 +180,7 @@ function Sparkline({ values }) {
   );
 }
 
-export default function ProgressTab({ state, today, streak, curriculum, nextMilestone, onRetest, onOpenUnit, goTab, onRecap }) {
+export default function ProgressTab({ state, today, streak, curriculum, nextMilestone, onRetest, onOpenUnit, goTab, onRecap, onCheck }) {
   const profile = state.profile;
   const target = state.settings.targetLevel || "B2";
   const [showAll, setShowAll] = useState(false);
@@ -197,10 +230,13 @@ export default function ProgressTab({ state, today, streak, curriculum, nextMile
         <span className="t">Ton bilan du jour et ta trajectoire</span>
         <span className="m">ouvrir</span>
       </button>
+      <LevelPanel state={state} today={today} onCheck={onCheck} />
+      <div style={{ height: 10 }} />
       <WeaknessPanel state={state} onOpenUnit={onOpenUnit} goTab={goTab} />
       <div className="ag-kicker" style={{ marginTop: 14 }}>
-        Ton niveau estimé
+        Palier validé
       </div>
+      <p className="ag-note" style={{ margin: "4px 0 0" }}>Plus prudent que le niveau du jour : il ne monte d'un cran que lorsque plusieurs séances concordantes le confirment.</p>
       <div className="ag-levelrow">
         <b>{profile.level}</b>
         <span>vers</span>

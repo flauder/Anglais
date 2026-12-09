@@ -7,6 +7,7 @@ import { canSpeak, speak, cancelSpeech } from "../speech.js";
 import SkillRadar from "../components/SkillRadar.jsx";
 import Trajectory from "../components/Trajectory.jsx";
 import { practicePace } from "../trajectory.js";
+import { applyMeasure } from "../ability.js";
 
 export const TOPIC_LABELS = {
   tense: "Temps verbaux",
@@ -253,6 +254,11 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
     persist((prev) => {
       let profile = saveSection(prev.profile, section.id, summary, today);
       profile = markActivity(profile, today);
+      const domain = section.id === "listening" ? "listening" : section.id;
+      profile = applyMeasure(profile, domain, summary.theta, `Bilan, ${section.label.toLowerCase()} : ${summary.level}`, today);
+      const seen = { ...(profile.ability.seen || {}) };
+      log.forEach((r) => (seen[r.id] = today));
+      profile = { ...profile, ability: { ...profile.ability, seen, lastCheck: today } };
       const fin = finalizeDiagnostic(profile, today);
       return { ...prev, profile: fin.profile };
     });

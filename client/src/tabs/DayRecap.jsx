@@ -124,8 +124,8 @@ export default function DayRecap({ state, today, onClose, onOpenUnit, onAction }
 
       <section className="ag-sec">
         <h2>Ta trajectoire vers {t.target}</h2>
-        {!t.measured ? <p className="ag-note" style={{ marginBottom: 8 }}>Niveau de départ estimé ({t.level}) : fais le bilan de niveau pour une trajectoire fiable.</p> : null}
-        <Trajectory level={t.level} target={t.target} doneHours={t.doneHours} pace={t.pace} goal={state.settings.dailyGoalMin || 15} today={today} measuredOn={t.measuredOn} />
+        {!t.measured ? <p className="ag-note" style={{ marginBottom: 8 }}>Niveau estimé sans bilan complet ({t.level}) : fais le bilan de niveau pour une trajectoire fiable.</p> : null}
+        <Trajectory level={t.level} theta={t.theta} eta={t.eta} target={t.target} pace={t.pace} goal={state.settings.dailyGoalMin || 15} today={today} measuredOn={t.measuredOn} />
       </section>
 
       <section className="ag-sec">

@@ -1,6 +1,7 @@
+import { normalizeAbility, initAbility } from "./ability.js";
 import { STARTER_REFLEX_CARDS, WORD_OF_THE_DAY_BANK } from "./content.js";
 
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 17;
 export const INTERVALS = [1, 3, 7, 16];
 export const DEFAULT_TARGET_LEVEL = "B2";
 
@@ -894,10 +895,13 @@ export function buildInitialState(today = toLocalISO()) {
       skillHistory: [],
       learning: { vocabAdded: {}, dayLog: {} },
       diag: { draft: null, history: [] },
+      pronunciation: [],
+      fluencyRuns: [],
     },
     sessions: [],
     errors: STARTER_REFLEX_CARDS.map((c) => starterToError(c, today)),
   };
+  state.profile.ability = initAbility(state.profile, today);
   return ensureWordCard(state, today);
 }
 
@@ -905,6 +909,27 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isNum = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0;
 const isCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 const isISO = (x) => typeof x === "string" && ISO_DATE_RE.test(x);
+
+/* Séance dont l'analyse a échoué : on garde la transcription pour pouvoir la relancer. */
+export function normalizePending(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.utterances) || !raw.utterances.length) return null;
+  const utterances = raw.utterances
+    .filter((u) => u && typeof u.transcript === "string" && u.transcript.trim())
+    .slice(0, 60)
+    .map((u) => ({ transcript: u.transcript.slice(0, 4000), latencyMs: isNum(u.latencyMs) ? u.latencyMs : null, durationMs: isNum(u.durationMs) ? u.durationMs : 0 }));
+  if (!utterances.length || !raw.module || typeof raw.module !== "object") return null;
+  return {
+    sessionId: String(raw.sessionId || Date.now()),
+    date: typeof raw.date === "string" ? raw.date : new Date().toISOString(),
+    utterances,
+    aiTurns: Array.isArray(raw.aiTurns) ? raw.aiTurns.filter((t) => typeof t === "string").slice(0, 60) : [],
+    module: raw.module,
+    targets: Array.isArray(raw.targets) ? raw.targets.slice(0, 10) : [],
+    vocab: Array.isArray(raw.vocab) ? raw.vocab.slice(0, 10) : [],
+    translation: Boolean(raw.translation),
+    mode: typeof raw.mode === "string" ? raw.mode : null,
+  };
+}
 
 function normalizeLearning(raw) {
   const out = { vocabAdded: {}, dayLog: {} };
@@ -921,7 +946,7 @@ function normalizeLearning(raw) {
       .slice(-60)
       .forEach((d) => {
         const e = raw.dayLog[d];
-        if (e && typeof e === "object") out.dayLog[d] = { review: !!e.review, learn: !!e.learn, speak: !!e.speak, story: !!e.story, listen: !!e.listen };
+        if (e && typeof e === "object") out.dayLog[d] = { review: !!e.review, learn: !!e.learn, speak: !!e.speak, story: !!e.story, listen: !!e.listen, check: !!e.check };
       });
   }
   if (raw.dayStats && typeof raw.dayStats === "object") {
@@ -1102,6 +1127,19 @@ export function validateImportedState(raw, fallbackProfile, today = toLocalISO()
     skillHistory: Array.isArray(p.skillHistory) ? p.skillHistory.map(normalizeSnapshot).filter(Boolean).slice(-60) : [],
     learning: normalizeLearning(p.learning),
     diag: normalizeDiag(p.diag),
+    pronunciation: Array.isArray(p.pronunciation)
+      ? p.pronunciation
+          .filter((x) => x && isISO(x.date) && isNum(x.score))
+          .slice(-60)
+          .map((x) => ({ date: x.date, score: Math.max(0, Math.min(100, Math.round(x.score))), words: Array.isArray(x.words) ? x.words.filter((w) => typeof w === "string").slice(0, 4) : [] }))
+      : [],
+    ability: normalizeAbility(p.ability),
+    fluencyRuns: Array.isArray(p.fluencyRuns)
+      ? p.fluencyRuns
+          .filter((x) => x && isISO(x.date) && Array.isArray(x.wpm))
+          .slice(-30)
+          .map((x) => ({ date: x.date, topic: String(x.topic || ""), wpm: x.wpm.map((v) => (isNum(v) ? v : null)).slice(0, 3), fillers: Array.isArray(x.fillers) ? x.fillers.map((v) => (isNum(v) ? v : null)).slice(0, 3) : [] }))
+      : [],
   };
 
   return { profile, sessions, errors };
@@ -1139,12 +1177,14 @@ export function migrateState(raw, today = toLocalISO()) {
   if (/^gemini-2\./i.test(String(settings.model || ""))) settings.model = DEFAULT_SETTINGS.model;
 
 
+  if (!validated.profile.ability) validated.profile.ability = initAbility(validated.profile, today);
   const merged = {
     schema_version: SCHEMA_VERSION,
     settings,
     profile: validated.profile,
     sessions: validated.sessions,
     errors,
+    pendingAnalysis: normalizePending(raw.pendingAnalysis),
   };
   return ensureWordCard(merged, today);
 }
