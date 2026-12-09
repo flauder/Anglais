@@ -11,8 +11,8 @@ import {
 } from "./pedagogy.js";
 import { Icon } from "./components/ui.jsx";
 import TalkTab from "./tabs/TalkTab.jsx";
-import ReviewTab from "./tabs/ReviewTab.jsx";
 import ParcoursTab from "./tabs/ParcoursTab.jsx";
+import TopicCatalog from "./tabs/TopicCatalog.jsx";
 import ProgressTab from "./tabs/ProgressTab.jsx";
 import SettingsTab from "./tabs/SettingsTab.jsx";
 
@@ -51,11 +51,11 @@ function loadInitialState() {
 }
 
 const TABS = [
-  { id: "talk", label: "Aujourd'hui" },
-  { id: "path", label: "Parcours" },
-  { id: "review", label: "Réviser" },
-  { id: "progress", label: "Progrès" },
-  { id: "settings", label: "Réglages" },
+  { id: "talk", icon: "talk", label: "Aujourd'hui" },
+  { id: "path", icon: "course", label: "Cours" },
+  { id: "discuss", icon: "chat", label: "Discussion" },
+  { id: "progress", icon: "progress", label: "Progrès" },
+  { id: "settings", icon: "settings", label: "Réglages" },
 ];
 
 export default function App() {
@@ -65,6 +65,7 @@ export default function App() {
   const [talkView, setTalkView] = useState("home");
   const [launch, setLaunch] = useState(null);
   const [unitRequest, setUnitRequest] = useState(null);
+  const [openReviewInCourse, setOpenReviewInCourse] = useState(false);
   const [today, setToday] = useState(toLocalISO());
   const [systemDark, setSystemDark] = useState(() => {
     try {
@@ -139,17 +140,31 @@ export default function App() {
     document.documentElement.style.background = theme === "dark" ? "#0a1210" : "#f8f1e4";
   }, [theme]);
 
-  const goTab = useCallback((id) => setTab(id), []);
+  const goTab = useCallback((id) => {
+    if (id === "review") {
+      setOpenReviewInCourse(true);
+      setTab("path");
+    } else if (id === "topics" || id === "discuss") {
+      setTab("discuss");
+    } else {
+      setTab(id);
+    }
+  }, []);
 
   const targetLevel = state.settings.targetLevel || "B2";
   const streak = useMemo(() => computeStreak(state.profile.activityDates, today), [state.profile.activityDates, today]);
   const curriculum = useMemo(() => evaluateCurriculumProgress(state.sessions, state.errors), [state.sessions, state.errors]);
   const nextMilestone = useMemo(() => curriculum.find((m) => !m.mastered) || curriculum[curriculum.length - 1], [curriculum]);
   const openUnit = useCallback((unitId, action) => {
+    setOpenReviewInCourse(false);
     setUnitRequest({ unitId, action });
     setTab("path");
   }, []);
   const startAction = useCallback((l) => {
+    if (l && l.type === "topics") {
+      setTab("discuss");
+      return;
+    }
     setLaunch(l);
     setTab("talk");
   }, []);
@@ -207,8 +222,35 @@ export default function App() {
             openUnit={openUnit}
           />
         </div>
-        {tab === "review" && <ReviewTab state={state} persist={persist} today={today} />}
-        {tab === "path" && <ParcoursTab state={state} persist={persist} today={today} request={unitRequest} clearRequest={() => setUnitRequest(null)} onLaunch={startAction} />}
+        {tab === "path" && (
+          <ParcoursTab
+            state={state}
+            persist={persist}
+            today={today}
+            dueCount={dueCount}
+            openReview={openReviewInCourse}
+            clearOpenReview={() => setOpenReviewInCourse(false)}
+            request={unitRequest}
+            clearRequest={() => setUnitRequest(null)}
+            onLaunch={startAction}
+          />
+        )}
+        {tab === "discuss" && (
+          <TopicCatalog
+            state={state}
+            today={today}
+            isMainTab
+            onStartTopic={(topic, cfg) => {
+              startAction({
+                type: "topic_session",
+                module: cfg.module,
+                theme: cfg.theme,
+                title: topic.title,
+                objectives: cfg.objectives,
+              });
+            }}
+          />
+        )}
         {tab === "progress" && (
           <ProgressTab
             state={state}
@@ -228,10 +270,19 @@ export default function App() {
 
       <nav className="ag-nav" aria-label="Navigation principale">
         {TABS.map((t) => (
-          <button key={t.id} data-on={tab === t.id ? "1" : "0"} disabled={live && t.id !== "talk"} onClick={() => setTab(t.id)} aria-label={t.label}>
-            <Icon name={t.id} />
+          <button
+            key={t.id}
+            data-on={tab === t.id ? "1" : "0"}
+            disabled={live && t.id !== "talk"}
+            onClick={() => {
+              if (t.id === "path") setOpenReviewInCourse(false);
+              setTab(t.id);
+            }}
+            aria-label={t.label}
+          >
+            <Icon name={t.icon || t.id} />
             <span>{t.label}</span>
-            {t.id === "review" && dueCount > 0 ? <span className="ag-badge">{dueCount}</span> : null}
+            {t.id === "path" && dueCount > 0 ? <span className="ag-badge">{dueCount}</span> : null}
           </button>
         ))}
       </nav>

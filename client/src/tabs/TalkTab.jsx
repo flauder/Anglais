@@ -161,6 +161,13 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     if (l.type === "mission") {
       const unit = UNITS.find((u) => u.id === l.unitId);
       if (unit) prepareMission(unit);
+    } else if (l.type === "topic_session") {
+      startSession({
+        module: l.module,
+        theme: l.theme,
+        title: l.title,
+        objectives: l.objectives,
+      });
     } else if (l.type === "free") startSession();
     else if (l.type === "story") startStory();
     else if (l.type === "drills") startStory("drills");
@@ -785,6 +792,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   if (debrief && debrief.kind === "session") {
     const a = debrief.analysis;
     const errors = a.errors || [];
+    const strengths = (a.strengths || []).filter((s) => typeof s === "string" && s.trim()).slice(0, 3);
     const pri = (a.priorities || []).slice(0, 3);
     const st = debrief.structure || { verdictFr: "", examples: [] };
     const bv = a.betterVersion && a.betterVersion.better ? a.betterVersion : null;
@@ -793,13 +801,13 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     return (
       <div className="ag-debrief">
         <div className="ag-row between" style={{ marginTop: 14 }}>
-          <span className="ag-kicker">Analyse de ta prise de parole</span>
+          <span className="ag-kicker gold">Compte rendu de ta discussion</span>
           <span className="ag-note">
-            {debrief.wordCount} mots · {fmtSpoken(debrief.spokenMs)} · niveau indicatif {a.level}
+            {debrief.wordCount} mots · {fmtSpoken(debrief.spokenMs)} · niveau observé {a.level}
           </span>
         </div>
         <h1 className="ag-title" style={{ marginTop: 10 }}>
-          {debrief.translation ? "Traduction" : "Objectif"} <em>{a.objectiveAchieved ? "atteint." : "pas encore atteint."}</em>
+          {debrief.translation ? "Traduction" : "Bilan oral"} : <em>{a.objectiveAchieved ? "très solide." : "à consolider."}</em>
         </h1>
         <p className="ag-sub">{a.objectiveFeedbackFr}</p>
         {(() => {
@@ -822,9 +830,39 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           );
         })()}
 
+        {/* Synthèse côte à côte : Ce que tu fais bien / Ce qui n'allait pas */}
+        <div className="ag-grid2" style={{ marginTop: 18 }}>
+          <div className="ag-box">
+            <div className="ag-box-title ok">Ce que tu as bien fait</div>
+            {strengths.length ? (
+              <ul className="ag-list">
+                {strengths.map((s, idx) => (
+                  <li key={idx} style={{ marginBottom: 6 }}>{s}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="ag-note">Tu as tenu l'échange en anglais jusqu'au bout ({debrief.wordCount} mots).</p>
+            )}
+          </div>
+          <div className="ag-box">
+            <div className="ag-box-title warn">Ce qu'il faut corriger</div>
+            {pri.length ? (
+              <ul className="ag-list">
+                {pri.map((p, idx) => (
+                  <li key={idx} style={{ marginBottom: 6 }}>
+                    <b>{p.titleFr}</b> — {p.whyFr}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="ag-note">Aucune erreur bloquante détectée sur cet échange.</p>
+            )}
+          </div>
+        </div>
+
         {pri.length ? (
           <section className="ag-sec">
-            <h2>Tes trois priorités</h2>
+            <h2>Comment progresser dès la prochaine discussion</h2>
             {pri.map((p, k) => (
               <div className="ag-pri" key={k}>
                 <span className="n">{k + 1}</span>
@@ -930,16 +968,19 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             </p>
           ) : null}
           <div className="ag-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <button className="ag-btn" onClick={() => { setDebrief(null); goTab("discuss"); }}>
+              Choisir un autre sujet de discussion
+            </button>
             {weakNext.top.length ? (
-              <button className="ag-btn" onClick={() => { setDebrief(null); startStory("drills"); }}>
-                Atelier sur mesure : 6 phrases sur tes faiblesses
+              <button className="ag-btn ghost" onClick={() => { setDebrief(null); startStory("drills"); }}>
+                Travailler mes faiblesses (6 phrases ciblées)
               </button>
             ) : null}
-            <button className="ag-btn ghost" onClick={() => goTab("review")}>
-              Réviser mes cartes
+            <button className="ag-btn ghost" onClick={() => { setDebrief(null); goTab("path"); }}>
+              Ouvrir mes cours
             </button>
             <button className="ag-btn ghost" onClick={() => setDebrief(null)}>
-              Retour à l'accueil
+              Retour à Aujourd'hui
             </button>
           </div>
         </section>

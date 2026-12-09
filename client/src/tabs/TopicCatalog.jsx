@@ -8,7 +8,7 @@ import {
 } from "../conversationTopics.js";
 import { describeTheta, ensureAbility, overallTheta, challengeLevel } from "../ability.js";
 
-export default function TopicCatalog({ state, today, onClose, onStartTopic }) {
+export default function TopicCatalog({ state, today, isMainTab = false, onClose, onStartTopic }) {
   const [cat, setCat] = useState("all");
   const [customText, setCustomText] = useState("");
   const [selected, setSelected] = useState(null);
@@ -118,18 +118,24 @@ export default function TopicCatalog({ state, today, onClose, onStartTopic }) {
   /* ---- Catalogue de tous les sujets + sujet libre ---- */
   return (
     <div>
-      <div className="ag-row between" style={{ marginTop: 14 }}>
-        <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={onClose}>
-          Retour
-        </button>
-        <span className="ag-kicker">Cours par la conversation · {target}</span>
-      </div>
+      {!isMainTab && onClose ? (
+        <div className="ag-row between" style={{ marginTop: 14 }}>
+          <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={onClose}>
+            Retour
+          </button>
+          <span className="ag-kicker">Discussion orale · {target}</span>
+        </div>
+      ) : (
+        <div className="ag-kicker gold" style={{ marginTop: 14 }}>
+          Discussion orale avec le coach · Niveau {target}
+        </div>
+      )}
 
-      <h1 className="ag-title" style={{ marginTop: 14 }}>
-        Choisis un sujet, <em>on en discute à l'oral.</em>
+      <h1 className="ag-title" style={{ marginTop: 8 }}>
+        Choisis un sujet, <em>on discute à voix haute.</em>
       </h1>
       <p className="ag-sub">
-        Chaque sujet te prépare avec les expressions clés, puis le coach discute vraiment avec toi à voix haute (calibré niveau {target}) et t'analyse en détail à la fin.
+        On échange librement en anglais sur le sujet choisi. À la fin de la discussion, le coach te dresse un compte rendu complet : ce que tu as bien fait, ce qui n'allait pas et comment le dire naturellement.
       </p>
 
       {/* Sujet 100 % libre */}

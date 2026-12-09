@@ -6,10 +6,21 @@ import { buildWeaknessProfile, unitBoost, unitReason } from "../weakness.js";
 import { applyItems, describeTheta, ensureAbility, overallTheta } from "../ability.js";
 import { describeUnitDiagnosticFit, computeOnboardingStatus } from "../adaptiveCourse.js";
 import AdaptiveLesson from "../components/AdaptiveLesson.jsx";
+import ReviewTab from "./ReviewTab.jsx";
 
-export default function ParcoursTab({ state, persist, today, request, clearRequest, onLaunch }) {
+export default function ParcoursTab({
+  state,
+  persist,
+  today,
+  dueCount = 0,
+  openReview = false,
+  clearOpenReview,
+  request,
+  clearRequest,
+  onLaunch,
+}) {
   const [unitId, setUnitId] = useState(null);
-  const [sub, setSub] = useState(null); // { type: "lesson", id } | { type: "vocab" }
+  const [sub, setSub] = useState(null); // { type: "lesson", id } | { type: "vocab" } | { type: "review" }
   const progress = state.profile.courseProgress || {};
   const learning = state.profile.learning || { vocabAdded: {}, dayLog: {} };
   const diag = state.profile.diag || { history: [] };
@@ -41,6 +52,14 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
       }),
     [progress, state.sessions, learning, lastDiag, onboarding.rigorous, overall.level, weak]
   );
+
+  useEffect(() => {
+    if (openReview) {
+      setUnitId(null);
+      setSub({ type: "review" });
+      if (clearOpenReview) clearOpenReview();
+    }
+  }, [openReview]);
 
   useEffect(() => {
     if (!request) return;
@@ -132,6 +151,21 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
     cancelSpeech();
     if (sub) setSub(null);
     else setUnitId(null);
+  }
+
+  /* ---------------------------- Révisions d'apprentissage ---------------------------- */
+  if (sub && sub.type === "review") {
+    return (
+      <div>
+        <div className="ag-row between" style={{ marginTop: 10, marginBottom: 10 }}>
+          <button className="ag-btn ghost sm" onClick={back}>
+            Retour aux cours
+          </button>
+          <span className="ag-kicker">Ancrage &amp; mémorisation</span>
+        </div>
+        <ReviewTab state={state} persist={persist} today={today} />
+      </div>
+    );
   }
 
   /* ---------------------------- Cours interactif ---------------------------- */
@@ -360,19 +394,19 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
 
       <div className="ag-card">
         <div className="ag-row between">
-          <span className="ag-kicker">Ton parcours adaptatif</span>
+          <span className="ag-kicker">Cours &amp; apprentissage</span>
           <span className="ag-pill">Niveau {overall.level} → {state.settings.targetLevel || "B2"}</span>
         </div>
         <h2 className="ag-h" style={{ marginTop: 6 }}>
-          {validatedCount} unité{validatedCount > 1 ? "s" : ""} validée{validatedCount > 1 ? "s" : ""} sur {total}
+          {validatedCount} unité{validatedCount > 1 ? "s" : ""} maîtrisée{validatedCount > 1 ? "s" : ""} sur {total}
         </h2>
         <div className="ag-bar gold">
           <i style={{ width: `${(validatedCount / total) * 100}%` }} />
         </div>
         <p className="ag-note" style={{ marginTop: 8 }}>
           {lastDiag
-            ? `Calibré sur ton bilan (${lastDiag.level}) et tes dernières séances : chaque cours ajuste ses exercices et mises en situation un cran au-dessus de ton niveau actuel.`
-            : "Chaque unité combine cours interactifs à l'oral, expressions clés et mission réelle avec le coach."}
+            ? `Cours calibrés sur ton bilan (${lastDiag.level}) : grammaire visuelle, assemblage de phrases, production orale à ton niveau et révisions espacées.`
+            : "Apprends la mécanique de l'anglais étape par étape : formule visuelle, construction active, oral guidé et mémorisation."}
         </p>
         {curRow && curAction && curAction.type !== "done" ? (
           <button
@@ -383,23 +417,25 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
               runUnitAction(curRow.unit, curAction);
             }}
           >
-            Continuer : {curRow.unit.title} ({curAction.minutes} min)
+            Continuer mon cours : {curRow.unit.title} ({curAction.minutes} min)
           </button>
         ) : null}
       </div>
 
-      <button
-        className="ag-card ag-focus"
-        style={{ marginBottom: 14 }}
-        onClick={() => onLaunch({ type: "topics" })}
-      >
-        <span className="ag-kicker gold">Pratique libre encadrée · Niveau {overall.level}</span>
-        <b>Cours en conversation orale sur plein de sujets</b>
-        <span className="ad">
-          Choisis parmi 17 thèmes (travail, IA, voyages, société, débats) ou propose ton propre sujet : prépare les expressions clés puis discute à voix haute avec le coach.
-        </span>
-        <span className="more">Choisir un sujet et discuter à l'oral</span>
-      </button>
+      {dueCount > 0 ? (
+        <button
+          className="ag-card ag-focus"
+          style={{ marginBottom: 14 }}
+          onClick={() => setSub({ type: "review" })}
+        >
+          <span className="ag-kicker gold">Mémorisation du jour · {dueCount} à consolider</span>
+          <b>Ancrer mes erreurs et expressions</b>
+          <span className="ad">
+            Séance automatique sur les structures et les mots qui t'ont manqué récemment (intervalles 1, 3, 7 et 16 jours).
+          </span>
+          <span className="more">Lancer l'ancrage ({Math.min(5, Math.max(2, Math.ceil(dueCount / 3)))} min)</span>
+        </button>
+      ) : null}
 
       {STAGES.map((st) => (
         <div key={st.id}>
