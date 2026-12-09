@@ -447,27 +447,6 @@ export default function ParcoursTab({ state, persist, today, request, clearReque
             })}
         </div>
       ))}
-
-      <details className="ag-card" style={{ marginTop: 14 }}>
-        <summary style={{ cursor: "pointer", fontSize: 13, color: "var(--muted)" }}>
-          Catalogue : les {ALL_LESSONS.length} cours interactifs (accès libre)
-        </summary>
-        <div style={{ marginTop: 10 }}>
-          {ALL_LESSONS.map((l) => (
-            <button
-              key={l.id}
-              className="ag-linkbtn"
-              style={{ textAlign: "left", padding: "8px 0" }}
-              onClick={() => {
-                setUnitId(null);
-                setSub({ type: "lesson", id: l.id });
-              }}
-            >
-              {l.level} · {l.title} {progress[l.id] ? `(${progress[l.id].bestPct} %)` : ""}
-            </button>
-          ))}
-        </div>
-      </details>
     </div>
   );
 }

@@ -853,3 +853,63 @@ test("onboarding bilan : suit la clé Gemini et les 4 parties du test", () => {
   assert.equal(ob2.nextPart.id, "listening");
   assert.equal(ob2.remainingMin, 10);
 });
+
+import {
+  LESSON_BLUEPRINTS,
+  getLessonBlueprint,
+  buildSentenceBuilderItems,
+  buildUnifiedReviewQueue,
+  gradeReviewAnswer,
+} from "../client/src/adaptiveCourse.js";
+
+test("architecture de cours : les 17 leçons ont un plan structuré complet (formule, 3 piliers, conseil pro) et un assembleur de phrases", () => {
+  assert.equal(ALL_LESSONS.length, 17);
+  ALL_LESSONS.forEach((l) => {
+    assert.ok(LESSON_BLUEPRINTS[l.id], `blueprint manquant pour ${l.id}`);
+    const bp = getLessonBlueprint(l);
+    assert.ok(bp.formula.length >= 2, l.id);
+    assert.equal(bp.pillars.length, 3, l.id);
+    assert.ok(bp.proTipFr.length > 20, l.id);
+    const builders = buildSentenceBuilderItems(l);
+    assert.ok(builders.length >= 2, l.id);
+    builders.forEach((b) => {
+      assert.ok(b.tiles.length >= b.expectedChunks.length, l.id);
+      assert.equal(b.expectedChunks.join(" ").toLowerCase(), b.targetSentence.replace(/[.?!]+$/, "").trim().toLowerCase());
+    });
+  });
+});
+
+test("révision automatique sans choix : file unifiée priorisée et notation objective automatique", () => {
+  const today = "2026-12-09";
+  const st = P.buildInitialState(today);
+  // Ajoute un mot ayant manqué à l'oral (gap) -> doit remonter en priorité
+  st.profile.vocabCards.push({
+    id: "voc_bottleneck",
+    word: "bottleneck",
+    meaningFr: "goulot d'étranglement",
+    exampleEn: "Manual validation is the main bottleneck.",
+    drillCueFr: "La validation manuelle est le principal goulot d'étranglement.",
+    domain: "professional",
+    successfulReviews: 0,
+    recurrenceCount: 1,
+    nextReview: today,
+    firstSeen: today,
+    status: "active",
+    gap: true,
+  });
+
+  const q = buildUnifiedReviewQueue(st, today, 15);
+  assert.ok(q.length > 0);
+  assert.equal(q[0].cardId, "voc_bottleneck");
+
+  const okVoc = gradeReviewAnswer("Manual validation is our main bottleneck right now", q[0]);
+  assert.equal(okVoc.passed, true);
+
+  const failVoc = gradeReviewAnswer("Manual validation is a big problem", q[0]);
+  assert.equal(failVoc.passed, false);
+
+  const gramItem = q.find((x) => x.kind === "grammar");
+  assert.ok(gramItem);
+  assert.equal(gradeReviewAnswer(gramItem.targetEn, gramItem).passed, true);
+  assert.equal(gradeReviewAnswer("", gramItem).passed, false);
+});
