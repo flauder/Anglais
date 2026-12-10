@@ -1,6 +1,6 @@
 /* Service worker AGAIN : réseau d'abord, cache en secours. L'app s'ouvre hors ligne,
    mais reste toujours à jour dès qu'une connexion existe. Les appels à Gemini ne sont jamais interceptés. */
-const CACHE = "again-v23";
+const CACHE = "again-v24";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

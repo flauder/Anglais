@@ -9,6 +9,7 @@ import {
 } from "../conversationTopics.js";
 import { generateTopicsForLearner } from "../gemini.js";
 import { buildWeaknessProfile } from "../weakness.js";
+import { unlockAudio } from "../speech.js";
 
 export default function TopicCatalog({ state, today, isMainTab = false, onClose, onStartTopic }) {
   const [cat, setCat] = useState("all");
@@ -38,6 +39,7 @@ export default function TopicCatalog({ state, today, isMainTab = false, onClose,
   );
 
   function launchNow(topic) {
+    unlockAudio();
     const cfg = buildTopicConversationConfig(topic, state.profile, today, styleId);
     onStartTopic(topic, cfg);
   }

@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from "react";
 import { COACH_PERSONAS, DEFAULT_SETTINGS, SCHEMA_VERSION, buildInitialState, migrateState, toLocalISO, validateImportedState } from "../pedagogy.js";
 import { MODELS, callGemini } from "../gemini.js";
-import { listEnglishVoices, canSpeak, getSR } from "../speech.js";
+import { listEnglishVoices, canSpeak, getSR, speak, unlockAudio, isIOS } from "../speech.js";
 import { GOALS, INTERESTS } from "../scenarios.js";
 import { ApiKeyGuide, PwaInstallCard } from "../components/SetupGuides.jsx";
 
@@ -314,8 +314,33 @@ export default function SettingsTab({ state, persist, today }) {
       </div>
 
       <div className="ag-card">
-        <h2 className="ag-h">Voix et reconnaissance</h2>
-        {!getSR() && <p className="ag-note" style={{ marginBottom: 10 }}>La reconnaissance vocale n'est pas disponible dans ce navigateur. Utilise Chrome.</p>}
+        <h2 className="ag-h">Voix et son</h2>
+        {isIOS() ? (
+          <div className="ag-obj" style={{ marginBottom: 12 }}>
+            <div className="ag-kicker gold">Son sur iPhone / iPad</div>
+            <p className="ag-note ink" style={{ marginTop: 4 }}>
+              Si le son paraît faible ou muet sur Apple : monte le volume <b>pendant</b> qu'une phrase est lue et désactive le mode Silencieux si nécessaire. Pour une voix ultra-naturelle : Réglages iPhone → Accessibilité → Contenu énoncé → Voix → Anglais → télécharge <b>Samantha (Améliorée)</b> ou <b>Daniel (Améliorée)</b>.
+            </p>
+          </div>
+        ) : !getSR() ? (
+          <p className="ag-note" style={{ marginBottom: 10 }}>La reconnaissance vocale directe n'est pas disponible dans ce navigateur : le micro passe par la transcription Gemini.</p>
+        ) : null}
+        <div className="ag-row" style={{ marginBottom: 14 }}>
+          <button
+            type="button"
+            className="ag-btn"
+            onClick={() => {
+              unlockAudio();
+              setVoices(listEnglishVoices());
+              speak("Hello! Sound is active and working clearly on your device.", {
+                voiceURI: s.voiceURI,
+                rate: s.speechRate || 0.95,
+              });
+            }}
+          >
+            Tester et activer le son
+          </button>
+        </div>
         <label className="ag-field">
           <span>Accent reconnu</span>
           <select value={s.recognitionLang} onChange={(e) => set({ recognitionLang: e.target.value })}>
@@ -326,7 +351,7 @@ export default function SettingsTab({ state, persist, today }) {
         <label className="ag-field">
           <span>Voix du coach</span>
           <select value={s.voiceURI} onChange={(e) => set({ voiceURI: e.target.value })}>
-            <option value="">Automatique</option>
+            <option value="">Automatique (meilleure voix détectée)</option>
             {voices.map((v) => (
               <option key={v.voiceURI} value={v.voiceURI}>
                 {v.name} ({v.lang})
