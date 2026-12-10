@@ -1,4 +1,4 @@
-# again. V17
+# again. V18
 
 Application d'entraînement à l'anglais centrée sur la compréhension de ses faiblesses : chaque prise de parole est analysée (structure des phrases, mots qui ont manqué, erreurs, version améliorée à répéter, trois priorités) et mesurée (longueur des réponses, connecteurs, variété du vocabulaire, mots vagues, débit, hésitations). Une carte des faiblesses cumulée oriente le coach, le parcours et un atelier sur mesure. S'y ajoutent : bilan de niveau adaptatif en quatre parties (grammaire, vocabulaire, écoute, oral), parcours de 11 unités avec validation, plan du jour, sessions orales avec un coach Gemini, histoires à traduire, révisions espacées, radar de huit compétences et temps passé. Thème clair, sombre ou automatique. Tout est stocké dans le navigateur, sans serveur.
 
@@ -39,3 +39,5 @@ V16 : appels Gemini conformes aux modèles 3.x (plus de température, niveau de 
 V17 : niveau continu sur quatre domaines (grammaire, vocabulaire, écoute, oral) mis à jour après chaque exercice, écoute, séance orale et point hebdo, avec historique, journal des causes et rythme de progression mesuré ; point hebdo de 8 questions adaptatives sans répétition ; difficulté calée un cran au-dessus du niveau mesuré (coach, histoires, ateliers, écoute) ; plan du jour qui commence par le domaine le plus faible ; trajectoire fondée sur la position exacte dans le niveau et sur le rythme réellement mesuré.
 
 V17.1 : test guidé du son et du micro (voix du coach, captation et compréhension de la phrase, volume après le micro) avec conseils selon l'appareil ; sur iPhone, la session audio passe en enregistrement avant le micro puis revient sur le haut-parleur après (corrige le son qui part dans l'écouteur du haut) ; vumètre pendant l'enregistrement.
+
+V18 : Dialogue du jour (conversation libre uniquement orale avec Emma, sur tous les sujets, niveau adapté en continu, boutons Répète et Plus lentement, texte masqué par défaut, aucune correction pendant l'échange, bilan final : résumé de la conversation, points forts, corrections, mots manquants, phrase améliorée à répéter, priorités) accessible depuis l'accueil, le plan du jour et l'onglet Réviser ; première connexion guidée (prénom, clé Gemini en quatre gestes avec collage et vérification, objectifs et centres d'intérêt, test du son).

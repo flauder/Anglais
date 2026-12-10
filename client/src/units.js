@@ -411,8 +411,8 @@ export function buildDailyPlan({ dueCount, path, learning, today, hasBaseline, r
   else steps.push({ id: "learn", title: cur.unit.title, detail: `Révision rapide des leçons de l'unité${why}`, minutes: 4, done: Boolean(log.learn), action: { type: "lesson", lessonId: cur.unit.lessons[0] } });
   steps.push({
     id: "speak",
-    title: "Parler",
-    detail: action.type === "mission" || action.type === "done" ? `Mission : ${cur.unit.mission.title}` : fluencyFocus ? "Fluidité 3-2-1 : ton débit est ta priorité" : "Conversation guidée sur tes faiblesses",
+    title: action.type === "mission" || action.type === "done" || fluencyFocus ? "Parler" : "Dialogue du jour",
+    detail: action.type === "mission" || action.type === "done" ? `Mission : ${cur.unit.mission.title}` : fluencyFocus ? "Fluidité 3-2-1 : ton débit est ta priorité" : "Dialogue du jour : une vraie conversation à ton niveau",
     minutes: 6,
     done: Boolean(log.speak),
     action: { type: action.type === "mission" || action.type === "done" ? "mission" : fluencyFocus ? "fluency" : "free" },

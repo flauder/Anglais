@@ -267,7 +267,7 @@ function ListeningDrill({ settings, listening, onResult }) {
 /* Onglet Réviser                                                      */
 /* ------------------------------------------------------------------ */
 
-export default function ReviewTab({ state, persist, today }) {
+export default function ReviewTab({ state, persist, today, onLaunch }) {
   const [deck, setDeck] = useState("grammar");
   const [mode, setMode] = useState("translate");
   const [category, setCategory] = useState("all");
@@ -322,7 +322,17 @@ export default function ReviewTab({ state, persist, today }) {
   };
 
   return (
+    <>
+    {onLaunch ? (
+      <button className="ag-card ag-focus" style={{ marginTop: 14 }} onClick={() => onLaunch({ type: "daily" })}>
+        <span className="ag-kicker">Dialogue du jour</span>
+        <b>Parler avec Emma, de tout.</b>
+        <span className="ad">Ta journée, le sport, tes loisirs, le travail : une vraie conversation à la voix, à ton niveau, avec ton bilan à la fin.</span>
+        <span className="more">Commencer</span>
+      </button>
+    ) : null}
     <div className="ag-card">
+      <div className="ag-kicker" style={{ marginBottom: 10 }}>Révisions</div>
       <div className="ag-chips" style={{ marginBottom: 14 }}>
         <button className="ag-chip" data-on={deck === "grammar" ? "1" : "0"} onClick={() => pick("grammar")}>
           Structures ({state.errors.filter((e) => e.status === "active" && e.nextReview <= today).length})
@@ -422,5 +432,6 @@ export default function ReviewTab({ state, persist, today }) {
 
       {deck === "listen" && <ListeningDrill settings={state.settings} listening={state.profile.listening || { attempts: 0, scoreSum: 0, recent: [] }} onResult={onListeningResult} />}
     </div>
+    </>
   );
 }

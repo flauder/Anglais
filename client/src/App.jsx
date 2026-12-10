@@ -13,6 +13,7 @@ import { Icon } from "./components/ui.jsx";
 import TalkTab from "./tabs/TalkTab.jsx";
 import ReviewTab from "./tabs/ReviewTab.jsx";
 import ParcoursTab from "./tabs/ParcoursTab.jsx";
+import Onboarding from "./Onboarding.jsx";
 import ProgressTab from "./tabs/ProgressTab.jsx";
 import SettingsTab from "./tabs/SettingsTab.jsx";
 
@@ -169,6 +170,22 @@ export default function App() {
 
   const todayMin = Math.floor(((state.profile.activeSecondsByDay || {})[today] || 0) / 60);
 
+  if (!state.settings.onboarded) {
+    return (
+      <div className="ag" data-theme={theme}>
+        <div className="ag-wrap">
+          <Onboarding
+            settings={state.settings}
+            onDone={(patch, soundTest) => {
+              persist((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+              if (soundTest) startAction({ type: "sound" });
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="ag" data-theme={theme}>
       <div className="ag-wrap">
@@ -207,7 +224,7 @@ export default function App() {
             openUnit={openUnit}
           />
         </div>
-        {tab === "review" && <ReviewTab state={state} persist={persist} today={today} />}
+        {tab === "review" && <ReviewTab state={state} persist={persist} today={today} onLaunch={startAction} />}
         {tab === "path" && <ParcoursTab state={state} persist={persist} today={today} request={unitRequest} clearRequest={() => setUnitRequest(null)} onLaunch={startAction} />}
         {tab === "progress" && (
           <ProgressTab

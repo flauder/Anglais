@@ -762,3 +762,25 @@ test("son iPhone : session audio en enregistrement puis retour au haut-parleur",
   assert.deepEqual(types, ["play-and-record", "playback", "auto", "playback"]);
   Object.defineProperty(globalThis, "navigator", { value: prev, configurable: true });
 });
+
+import { DAILY_TOPICS, pickTopic, dailyRate, buildDailySystem, dailyOpening, dailyModule } from "../client/src/daily.js";
+
+test("dialogue du jour : sujets, vitesse selon le niveau, consignes de conversation", () => {
+  assert.ok(DAILY_TOPICS.some((t) => t.id === "sport") && DAILY_TOPICS.some((t) => t.id === "any"));
+  const any = pickTopic("any", ["Cuisine"], () => 0.1);
+  assert.notEqual(any.id, "any");
+  assert.match(any.seed, /Cuisine/);
+  assert.equal(pickTopic("sport").label, "Le sport");
+  assert.ok(dailyRate(0.95, "A2") < dailyRate(0.95, "B2"));
+  const sys = buildDailySystem({ name: "Xavier", level: "B1", challenge: "B1+", interests: ["Sport"], gaps: ["workload"] });
+  assert.match(sys, /Xavier/);
+  assert.match(sys, /NEVER correct him/);
+  assert.match(sys, /Start at B1\+/);
+  assert.match(sys, /workload/);
+  assert.match(dailyOpening(pickTopic("sport"), "Xavier"), /Xavier/);
+  assert.equal(dailyModule(pickTopic("day")).id, "daily");
+});
+
+test("le schéma d'analyse demande le résumé de la conversation", () => {
+  assert.ok(ANALYSIS_SCHEMA.required.includes("summaryFr"));
+});

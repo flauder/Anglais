@@ -33,6 +33,7 @@ import FluencyDrill, { fluencyModule } from "./FluencyDrill.jsx";
 import { applyObservation, applyMeasure, ensureAbility, challengeLevel, describeTheta, levelIdx as abLevelIdx, overallTheta, weakestDomain, checkDue as abilityCheckDue, DOMAINS } from "../ability.js";
 import WeeklyCheck from "./WeeklyCheck.jsx";
 import SoundCheck from "./SoundCheck.jsx";
+import { DAILY_TOPICS, DAILY_MAX_TURNS, pickTopic, dailyRate, dailyModule, buildDailySystem, dailyOpening } from "../daily.js";
 import Shadow from "../components/Shadow.jsx";
 import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
 import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS, prepFrames } from "../weakness.js";
@@ -82,6 +83,12 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const [liveTitle, setLiveTitle] = useState("");
   const [liveGoals, setLiveGoals] = useState([]);
   const [prep, setPrep] = useState(null);
+  const [dailyText, setDailyText] = useState(false);
+  const [dailyTopic, setDailyTopic] = useState(null);
+  const [dailyLog, setDailyLog] = useState([]);
+  const [dailyStart, setDailyStart] = useState(0);
+  const [, setDailyTick] = useState(0);
+  const repeatRef = useRef(null);
   const [prepLeft, setPrepLeft] = useState(60);
   const [diagStart, setDiagStart] = useState("hub");
   const nextResolverRef = useRef(null);
@@ -166,6 +173,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     else if (l.type === "fluency") setView("fluency");
     else if (l.type === "check") setView("check");
     else if (l.type === "sound") setView("sound");
+    else if (l.type === "daily") setView("daily");
     else if (l.type === "diag") {
       setDiagStart("hub");
       setView("diag");
@@ -195,8 +203,8 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     if (speechOutput) {
       setPhase("speaking");
       setPartial("");
-      await speak(line, { voiceURI: s.settings.voiceURI, rate: s.settings.speechRate, lang: opts.speakLang || "en" });
-      if (!runningRef.current) return null;
+      await speak(line, { voiceURI: s.settings.voiceURI, rate: opts.rate || s.settings.speechRate, lang: opts.speakLang || "en" });
+      if (!runningRef.current || (repeatRef && repeatRef.current)) return null;
     }
     setPhase("listening");
     setLatency(null);
@@ -459,6 +467,101 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     await finishSession({ utterances, aiTurns, module, targets, vocab, translation: true, mode: variant });
   }
 
+  /* ------------------- Dialogue du jour : oral uniquement ------------------ */
+  async function startDaily(topicId = "day") {
+    if (useRecorder) unlockAudio();
+    setErrMsg("");
+    setDebrief(null);
+    setView("home");
+    if (!requireKey()) return;
+    const s = stateRef.current;
+    const topic = pickTopic(topicId, s.settings.interests || []);
+    const weak = buildWeaknessProfile({ sessions: s.sessions, errors: s.errors, vocabCards: s.profile.vocabCards || [], pronunciation: s.profile.pronunciation || [] });
+    const zone = speakingChallenge(s, today);
+    const name = (s.settings.userName || "").trim();
+    const system = buildDailySystem({
+      name,
+      level: zone.level,
+      challenge: zone.challenge,
+      interests: s.settings.interests || [],
+      gaps: weak.gaps.slice(0, 5).map((g) => g.word),
+      focus: coachFocus(weak),
+    });
+    const rate = dailyRate(s.settings.speechRate || 0.95, zone.level);
+    const module = dailyModule(topic);
+
+    runningRef.current = true;
+    repeatRef.current = null;
+    setKind("daily");
+    setDailyTopic(topic);
+    setDailyLog([]);
+    setDailyStart(Date.now());
+    setDailyText(false);
+    setLiveGoals([]);
+    setLive(true);
+    setPhase("thinking");
+    setAiLine("");
+    setPartial("");
+
+    const history = [{ role: "user", text: dailyOpening(topic, name) }];
+    const aiTurns = [];
+    const utterances = [];
+    let silentStreak = 0;
+    const tick = setInterval(() => setDailyTick((x) => x + 1), 1000);
+
+    try {
+      for (let turn = 0; turn < DAILY_MAX_TURNS && runningRef.current; turn++) {
+        setTurnInfo({ n: turn + 1, max: 0 });
+        setPhase("thinking");
+        const controller = new AbortController();
+        abortRef.current = controller;
+        let reply;
+        try {
+          reply = await callGemini({ apiKey: s.settings.apiKey, model: s.settings.model, system, contents: history.map((h) => ({ role: h.role, parts: [{ text: h.text }] })), signal: controller.signal });
+        } finally {
+          if (abortRef.current === controller) abortRef.current = null;
+        }
+        if (!runningRef.current) break;
+        aiTurns.push(reply);
+        history.push({ role: "model", text: reply });
+        setDailyLog((l) => [...l, { who: "emma", text: reply }]);
+
+        let spoken = await captureAnswer(reply, { rate, silenceMs: Math.max(2200, s.settings.silenceMs || 0), maxMs: 60000 });
+        // « Répète » ou « Plus lentement » : on relit la même réplique, sans compter de silence.
+        while (repeatRef.current && runningRef.current) {
+          const slow = repeatRef.current === "slow";
+          repeatRef.current = null;
+          spoken = await captureAnswer(reply, { rate: slow ? Math.max(0.7, rate - 0.2) : rate, silenceMs: Math.max(2200, s.settings.silenceMs || 0), maxMs: 60000 });
+        }
+        if (spoken) {
+          utterances.push(spoken);
+          history.push({ role: "user", text: spoken.transcript });
+          setDailyLog((l) => [...l, { who: "you", text: spoken.transcript }]);
+          silentStreak = 0;
+        } else if (runningRef.current) {
+          history.push({ role: "user", text: "(he did not answer: rephrase your question more simply)" });
+          silentStreak += 1;
+          if (silentStreak >= 3) {
+            setErrMsg("Pas de réponse trois fois de suite : la conversation s'arrête ici.");
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      if (runningRef.current) setErrMsg(e.message || "Conversation interrompue.");
+    }
+    clearInterval(tick);
+    runningRef.current = false;
+    cancelSpeech();
+    await finishSession({ utterances, aiTurns, module, targets: [], vocab: [], mode: "daily" });
+  }
+
+  function askRepeat(slow) {
+    repeatRef.current = slow ? "slow" : "same";
+    cancelSpeech();
+    if (listenerRef.current) listenerRef.current.stop();
+  }
+
   async function finishSession({ utterances, aiTurns, module, targets, vocab, translation = false, mode = null, retryOf = null }) {
     const s = stateRef.current;
     if (utterances.length > 0) {
@@ -550,7 +653,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             pendingAnalysis: retryOf ? null : prev.pendingAnalysis || null,
           };
         });
-        setDebrief({ kind: "session", analysis, spokenMs, wordCount, avgLatencyMs, metrics, prevMetrics, structure, structureKeys, gaps, translation });
+        setDebrief({ kind: "session", analysis, spokenMs, wordCount, avgLatencyMs, metrics, prevMetrics, structure, structureKeys, gaps, translation, mode: mode || null, turns: utterances.length });
       } catch (e) {
         const pending = {
           sessionId,
@@ -666,6 +769,100 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const remaining = Math.max(0, goal - todayMin);
 
   /* ------------------------------ Rendu ---------------------------- */
+  if (live && kind === "daily" && phase !== "analyzing") {
+    const secs = Math.max(0, Math.round((Date.now() - dailyStart) / 1000));
+    const exchanges = dailyLog.filter((x) => x.who === "you").length;
+    const canRepeat = Boolean(aiLine) && (phase === "speaking" || phase === "listening");
+    return (
+      <div className="ag-daily">
+        {errMsg ? <div className="ag-alert">{errMsg}</div> : null}
+        <div className="ag-row between" style={{ marginTop: 14 }}>
+          <span className="ag-kicker">Dialogue du jour · {dailyTopic ? dailyTopic.label : ""}</span>
+          <span className="ag-note">
+            {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")} · {exchanges} échange{exchanges > 1 ? "s" : ""}
+          </span>
+        </div>
+        <div className="ag-daily-stage">
+          <div className={`ag-daily-orb ${phase}`} aria-hidden="true">
+            <i />
+          </div>
+          <div className="ag-title" style={{ textAlign: "center", marginTop: 18 }}>
+            {phase === "speaking" ? (
+              <>
+                Emma <em>te parle.</em>
+              </>
+            ) : phase === "listening" ? (
+              <>
+                À toi, <em>parle librement.</em>
+              </>
+            ) : (
+              <>
+                Emma <em>réfléchit...</em>
+              </>
+            )}
+          </div>
+          <p className="ag-sub" style={{ textAlign: "center" }}>
+            {phase === "listening" ? (partial ? "Je t'entends..." : "Prends ton temps, puis termine ta phrase.") : "Écoute sans lire : c'est une vraie conversation."}
+          </p>
+          <Waves on={phase === "listening" && inputMode === "voice"} />
+        </div>
+
+        {dailyText ? (
+          <div className="ag-card ag-daily-log">
+            {dailyLog.slice(-6).map((x, k) => (
+              <p key={k} className={x.who}>
+                <span>{x.who === "emma" ? "Emma" : "Toi"}</span>
+                {x.text}
+              </p>
+            ))}
+            {phase === "listening" && partial ? (
+              <p className="you live">
+                <span>Toi</span>
+                {partial}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="ag-actions" style={{ marginTop: 16 }}>
+          {phase === "listening" && inputMode === "voice" ? (
+            <button className="ag-btn" onClick={() => listenerRef.current && listenerRef.current.stop()}>
+              J'ai fini de parler
+            </button>
+          ) : phase === "listening" ? (
+            <button className="ag-btn" disabled={!typed.trim()} onClick={submitTyped}>
+              Envoyer
+            </button>
+          ) : (
+            <button className="ag-btn ghost" disabled>
+              {phase === "speaking" ? "Emma parle" : "Un instant"}
+            </button>
+          )}
+          <button className="ag-round" onClick={stopSession} aria-label="Terminer la conversation">
+            <i />
+          </button>
+        </div>
+        {phase === "listening" && inputMode !== "voice" ? (
+          <textarea className="ag-input" style={{ marginTop: 10 }} value={typed} placeholder="Écris ta réponse en anglais..." onChange={(e) => setTyped(e.target.value)} aria-label="Ta réponse" />
+        ) : null}
+        <div className="ag-chipsel" style={{ justifyContent: "center", marginTop: 14 }}>
+          <button className="ag-chip" disabled={!canRepeat} onClick={() => askRepeat(false)}>
+            Répète
+          </button>
+          <button className="ag-chip" disabled={!canRepeat} onClick={() => askRepeat(true)}>
+            Plus lentement
+          </button>
+          <button className="ag-chip" data-on={dailyText ? "1" : "0"} onClick={() => setDailyText((v) => !v)}>
+            {dailyText ? "Masquer le texte" : "Afficher le texte"}
+          </button>
+        </div>
+        <p className="ag-note" style={{ textAlign: "center", marginTop: 14 }}>
+          Emma ne te corrige pas pendant l'échange. Touche le carré pour terminer : ton bilan arrive juste après.
+        </p>
+      </div>
+    );
+  }
+
   if (live) {
     const isTest = kind === "test";
     const analyzing = phase === "analyzing";
@@ -775,6 +972,128 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             </div>
           </>
         )}
+      </div>
+    );
+  }
+
+  if (debrief && debrief.kind === "session" && debrief.mode === "daily") {
+    const a = debrief.analysis;
+    const errors = (a.errors || []).slice(0, 5);
+    const st = debrief.structure || { examples: [] };
+    const bv = a.betterVersion && a.betterVersion.better ? a.betterVersion : null;
+    const strengths = (a.strengths || []).filter(Boolean);
+    const abD = state.profile.ability;
+    const sp = abD ? describeTheta(abD.domains.speaking.theta) : null;
+    return (
+      <div className="ag-debrief">
+        <div className="ag-row between" style={{ marginTop: 14 }}>
+          <span className="ag-kicker">Bilan de notre conversation</span>
+          <span className="ag-note">
+            {debrief.spokenMs > 0 ? `${fmtSpoken(debrief.spokenMs)} de parole · ` : ""}{debrief.wordCount} mots · {debrief.turns} échange{debrief.turns > 1 ? "s" : ""}
+          </span>
+        </div>
+        <h1 className="ag-title" style={{ marginTop: 10 }}>
+          Merci pour <em>ce moment.</em>
+        </h1>
+        {a.summaryFr ? <p className="ag-sub">{a.summaryFr}</p> : null}
+        {sp ? (
+          <div className="ag-levelline">
+            <span>Ton oral</span>
+            <b>{sp.level}</b>
+            <div className="ag-bar gold" style={{ flex: 1 }}>
+              <i style={{ width: `${sp.pct}%` }} />
+            </div>
+            <span>
+              {sp.pct} % vers {sp.next}
+            </span>
+          </div>
+        ) : null}
+
+        <section className="ag-sec">
+          <h2>Ce que tu fais bien</h2>
+          {strengths.length ? (
+            strengths.map((x, k) => (
+              <p className="ag-line up" key={k}>
+                {x}
+              </p>
+            ))
+          ) : (
+            <p className="ag-line">Tu as tenu la conversation en anglais du début à la fin : c'est la base de tout le reste.</p>
+          )}
+        </section>
+
+        {errors.length || (st.examples || []).length ? (
+          <section className="ag-sec">
+            <h2>À corriger</h2>
+            {errors.map((e, k) => (
+              <div className="ag-pair" key={`e${k}`}>
+                <div className="was">{e.faultyText}</div>
+                <div className="now">{e.correctText}</div>
+                {e.note ? <p className="ag-note" style={{ margin: "4px 0 0" }}>{e.note}</p> : null}
+              </div>
+            ))}
+            {(st.examples || []).slice(0, 2).map((ex, k) => (
+              <div className="ag-pair" key={`s${k}`}>
+                <div className="tag">{(STRUCTURE_PATTERNS[ex.key] || {}).label || "Structure"}</div>
+                <div className="was">{ex.said}</div>
+                <div className="now">{ex.better}</div>
+              </div>
+            ))}
+          </section>
+        ) : null}
+
+        {debrief.gaps && debrief.gaps.length ? (
+          <section className="ag-sec">
+            <h2>Les mots qui t'ont manqué</h2>
+            {debrief.gaps.map((g, k) => (
+              <div className="ag-gap" key={k}>
+                <div className="said">{g.said}</div>
+                <div className="word">
+                  <b>{g.better}</b> <span>{g.meaningFr}</span>
+                </div>
+                <div className="ex">{g.exampleEn}</div>
+              </div>
+            ))}
+            <p className="ag-note">Ajoutés à tes révisions.</p>
+          </section>
+        ) : null}
+
+        {bv ? (
+          <section className="ag-sec">
+            <h2>Une de tes phrases, en mieux</h2>
+            <div className="ag-pair">
+              <div className="tag">Tu as dit</div>
+              <div className="was plain">{bv.said}</div>
+              <div className="tag" style={{ marginTop: 10 }}>Version naturelle</div>
+              <div className="now big">{bv.better}</div>
+            </div>
+            <Shadow target={bv.better} settings={state.settings} onPronunciation={savePronunciation} />
+          </section>
+        ) : null}
+
+        {(a.priorities || []).length ? (
+          <section className="ag-sec">
+            <h2>Pour la prochaine conversation</h2>
+            {a.priorities.slice(0, 2).map((p, k) => (
+              <div className="ag-pri" key={k}>
+                <span className="n">{k + 1}</span>
+                <div>
+                  <b>{p.titleFr}</b>
+                  <p className="how">{p.howFr}</p>
+                </div>
+              </div>
+            ))}
+          </section>
+        ) : null}
+
+        <div className="ag-row" style={{ flexDirection: "column", alignItems: "stretch", marginTop: 22 }}>
+          <button className="ag-btn" onClick={() => { setDebrief(null); setView("daily"); }}>
+            Nouvelle conversation
+          </button>
+          <button className="ag-btn ghost" onClick={() => setDebrief(null)}>
+            Retour à l'accueil
+          </button>
+        </div>
       </div>
     );
   }
@@ -997,6 +1316,31 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     );
   }
 
+  if (view === "daily") {
+    return (
+      <div>
+        <div className="ag-row between" style={{ marginTop: 14 }}>
+          <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={() => setView("home")}>
+            Retour
+          </button>
+          <span className="ag-kicker">Dialogue du jour</span>
+        </div>
+        <h1 className="ag-title" style={{ marginTop: 16 }}>
+          On parle <em>de quoi ?</em>
+        </h1>
+        <p className="ag-sub">Une vraie conversation à la voix avec Emma, à ton niveau. Tu peux changer de sujet quand tu veux : elle suit. Pas de correction pendant l'échange, ton bilan arrive à la fin.</p>
+        <div className="ag-topics">
+          {DAILY_TOPICS.map((t) => (
+            <button key={t.id} className={`ag-topic${t.id === "day" ? " first" : ""}`} onClick={() => startDaily(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <p className="ag-note" style={{ marginTop: 14 }}>Conseil : 8 à 10 minutes par jour. Parle librement, même avec des fautes : c'est le volume de parole qui fait progresser.</p>
+      </div>
+    );
+  }
+
   if (view === "sound") {
     return <SoundCheck state={state} persist={persist} today={today} onClose={() => setView("home")} />;
   }
@@ -1136,7 +1480,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     else if (step.id === "speak") {
       if (step.action && step.action.type === "mission") prepareMission(path.current.unit);
       else if (step.action && step.action.type === "fluency") setView("fluency");
-      else startSession();
+      else setView("daily");
     } else if (step.id === "listen") setView("listen");
     else if (step.id === "drills") startStory("drills");
     else if (step.id === "check") setView("check");
@@ -1295,6 +1639,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
 
       <div className="ag-card ag-menu">
         <span className="ag-kicker">S'entraîner</span>
+        <button onClick={() => setView("daily")}>
+          <b>Dialogue du jour</b>
+          <i>Une vraie conversation à la voix, sur tous les sujets, à ton niveau</i>
+        </button>
         <button onClick={() => setView("roles")}>
           <b>Jeux de rôle</b>
           <i>Entretien, réunion, négociation : trois objectifs à atteindre</i>
@@ -1318,8 +1666,8 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           <i>Le coach lit en français, tu racontes en anglais</i>
         </button>
         <button onClick={() => startSession()}>
-          <b>Conversation libre</b>
-          <i>Sur le thème choisi dans les options</i>
+          <b>Conversation guidée</b>
+          <i>Sur le thème choisi dans les options, avec ton objectif du module</i>
         </button>
       </div>
 

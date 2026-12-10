@@ -1,4 +1,4 @@
-# again. : application d'entraînement à l'anglais (V17.1)
+# again. : application d'entraînement à l'anglais (V18)
 
 Application personnelle de Xavier (francophone, niveau B1, objectif B2) pour progresser en anglais au quotidien, surtout à l'oral. Interface en français, contenus d'apprentissage en anglais. Utilisée sur un Google Pixel (Chrome, Android) et parfois sur iPhone.
 
@@ -24,6 +24,7 @@ Logique pure et testable dans des fichiers `.js` ; interface dans des `.jsx`. Ne
 - `metrics.js` : mesures objectives de la parole (longueur, connecteurs, variété, mots vagues, débit, hésitations). `weakness.js` : carte des faiblesses et consignes au coach. `trajectory.js` : bilan du jour et trajectoire (repères Cambridge, environ 200 h par niveau).
 - `units.js`, `content.js`, `lessons2.js` : parcours de 11 unités, 17 leçons, plan du jour. `scenarios.js` : jeux de rôle. `fluency.js` : fluidité 3-2-1.
 - `speech.js`, `capture.js` : voix et micro. Android : reconnaissance vocale native. iPhone : enregistrement du micro puis transcription par Gemini. Sur iPhone, ouvrir le micro renvoie le son vers l'écouteur du haut : `audioForRecording()` avant le micro et `audioForPlayback()` après et avant chaque lecture (navigator.audioSession). Ne pas retirer ces appels. `tabs/SoundCheck.jsx` : test guidé du son et du micro.
+- `daily.js` : Dialogue du jour (consignes d'Emma, sujets, vitesse selon le niveau) : oral uniquement, aucune correction pendant l'échange, bilan à la fin. `Onboarding.jsx` : première connexion (prénom, clé Gemini, objectifs, son), affichée tant que `settings.onboarded` est faux.
 - `App.jsx` : navigation (Aujourd'hui, Parcours, Réviser, Progrès, Réglages). `tabs/TalkTab.jsx` : accueil, séances, analyse, vues annexes.
 
 ## Données : règle absolue, ne jamais perdre la progression

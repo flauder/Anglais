@@ -86,6 +86,7 @@ export const ANALYSIS_SCHEMA = {
       properties: { said: { type: "STRING" }, better: { type: "STRING" }, whyFr: { type: "STRING" } },
       required: ["said", "better", "whyFr"],
     },
+    summaryFr: { type: "STRING" },
     priorities: {
       type: "ARRAY",
       items: {
@@ -113,7 +114,7 @@ export const ANALYSIS_SCHEMA = {
       },
     },
   },
-  required: ["level", "objectiveAchieved", "objectiveFeedbackFr", "pillars", "errors", "verifiedTargetIds", "verifiedVocabIds", "structure", "lexicalGaps", "betterVersion", "priorities"],
+  required: ["level", "objectiveAchieved", "objectiveFeedbackFr", "pillars", "errors", "verifiedTargetIds", "verifiedVocabIds", "structure", "lexicalGaps", "betterVersion", "priorities", "summaryFr"],
 };
 
 const HINTS = {
@@ -573,6 +574,7 @@ export function buildAnalysisSystem({ module, level, targets, vocab, placement =
     "STRUCTURE (separate from grammar errors): judge how he builds and organises what he says. Choose in structure.keys only the problems clearly present in this transcript, at most 3, from: short_sentences (short isolated sentences, almost no subordinate clauses), missing_connectors (ideas not linked by because, although, however, so...), no_development (claims without a reason or an example), word_order, missing_subject_verb, french_structure (literal French construction), run_on (endless sentences with no structure), tense_inconsistency, question_form, repetition (same words and frames again and again), vague_wording (thing, good, do, make instead of precise words). Return an empty list if his structure is good. verdictFr: one or two French sentences describing how he structures his speech and the single most useful change. For each chosen key give one example: said (his exact words, at most 25 words) and better (the same idea, naturally structured at B2).",
     "LEXICAL GAPS: list up to 5 moments where he lacked the right word: a French word, a circumlocution, a vague or wrong word, an approximation, or an unfinished idea. said: what he said; better: the precise English word or expression he needed; meaningFr; exampleEn: a short sentence using it in his own context; cueFr: the French translation of exampleEn. Do not repeat items already reported in errors.",
     "BETTER VERSION: take his longest or most important answer. said: his words (shorten to at most 60 words if needed). better: how a fluent B2+ professional would say the same ideas, keeping his content, in two to four natural spoken sentences. whyFr: one French sentence explaining what changed (structure, linking, words).",
+    "SUMMARY: summaryFr is two or three warm French sentences, addressed to him with tu, summarizing what you talked about and what he told you (for example: Tu m'as raconté ton match de foot de samedi...).",
     "STRENGTHS: up to three short French sentences naming what he did well in this transcript, each backed by a concrete quote (for example: Bonne amorce d'opinion : « I think that we should... »). Be honest: if little went well, give one modest strength.",
     "PRIORITIES: exactly three priorities for his next sessions, most impactful first, each with titleFr (short), whyFr (evidence from this transcript) and howFr (one concrete action or an English sentence frame to use next time).",
     "Write all French fields in clear, direct French.",
@@ -589,4 +591,15 @@ export function buildDialogueScript(utterances, aiTurns) {
       return `Turn ${idx + 1}:\n${coachLine}Learner: ${u.transcript}`;
     })
     .join("\n\n");
+}
+
+/* Vérifie qu'une clé fonctionne (première connexion, Réglages). */
+export async function testApiKey({ apiKey, model }) {
+  const reply = await callGemini({
+    apiKey,
+    model,
+    system: "Reply with the single word READY.",
+    contents: [{ role: "user", parts: [{ text: "Ping" }] }],
+  });
+  return String(reply || "").trim();
 }
