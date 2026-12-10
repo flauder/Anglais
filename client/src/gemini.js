@@ -781,3 +781,203 @@ export async function evaluateLessonTurn({
   if (!out) throw new Error("Évaluation indisponible.");
   return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* Conversation interactive : réplique + micro-recast en direct,       */
+/* coup de pouce « Aide-moi à répondre » et génération de sujets.      */
+/* ------------------------------------------------------------------ */
+
+export const INTERACTIVE_TURN_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    replyEn: { type: "STRING" },
+    recastEn: { type: "STRING" },
+    recastNoteFr: { type: "STRING" },
+    followUpIdeasEn: { type: "ARRAY", items: { type: "STRING" } },
+  },
+  required: ["replyEn", "followUpIdeasEn"],
+};
+
+export function normalizeInteractiveTurn(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const replyEn = String(raw.replyEn || "").trim();
+  if (!replyEn) return null;
+  const recastEn = String(raw.recastEn || "").trim();
+  const recastNoteFr = String(raw.recastNoteFr || "").trim();
+  const followUpIdeasEn = Array.isArray(raw.followUpIdeasEn)
+    ? raw.followUpIdeasEn.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 3)
+    : [];
+  return {
+    replyEn,
+    recastEn: recastEn || null,
+    recastNoteFr: recastNoteFr || null,
+    followUpIdeasEn,
+  };
+}
+
+export async function nextConversationTurn({
+  apiKey,
+  model,
+  coachSystem,
+  history,
+  targetLevel = "B1+",
+  signal,
+}) {
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "minimal",
+    jsonSchema: INTERACTIVE_TURN_SCHEMA,
+    system:
+      coachSystem +
+      "\n\nOUTPUT FORMAT (JSON):\n" +
+      "- replyEn: your natural spoken reply in English (react genuinely in 1-2 sentences to what he just said, share a short angle of your own, and end with ONE open question calibrated at " +
+      targetLevel +
+      "). No markdown, no bullet points, no emoji.\n" +
+      "- recastEn: ONLY if his last message had a clear grammatical mistake, French calque or awkward phrasing, write how a native speaker would naturally say his last sentence at " +
+      targetLevel +
+      ". Leave empty string \"\" if his last sentence was already good or if this is the opening turn.\n" +
+      "- recastNoteFr: if recastEn is non-empty, 1 very short French tip (max 12 words) explaining the tweak; otherwise \"\".\n" +
+      "- followUpIdeasEn: 2 short natural sentence starters in English (5 to 9 words each, ending with ...) calibrated at " +
+      targetLevel +
+      " that he could use if he gets stuck answering your question.",
+    contents: history.map((h) => ({ role: h.role, parts: [{ text: h.text }] })),
+  });
+  const norm = normalizeInteractiveTurn(raw);
+  if (!norm) throw new Error("Réponse du coach indisponible.");
+  return norm;
+}
+
+export const HELP_SAY_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    englishOptions: { type: "ARRAY", items: { type: "STRING" } },
+    tipFr: { type: "STRING" },
+  },
+  required: ["englishOptions", "tipFr"],
+};
+
+export async function helpMeSayInEnglish({
+  apiKey,
+  model,
+  coachQuestionEn,
+  frenchOrIdea,
+  targetLevel = "B1+",
+  signal,
+}) {
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "minimal",
+    jsonSchema: HELP_SAY_SCHEMA,
+    system:
+      "A French speaker is in the middle of a live English conversation and needs a quick, natural way to express an idea (or answer the partner's question) at CEFR " +
+      targetLevel +
+      ". Return englishOptions: 2 natural spoken English sentences he can say right now (first = direct & clear, second = slightly richer), and tipFr: one short French tip on the key word or structure.",
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            text:
+              `Partner just asked: "${coachQuestionEn}"\n` +
+              (frenchOrIdea && frenchOrIdea.trim()
+                ? `What the learner wants to say (FR or rough EN): "${frenchOrIdea.trim()}"`
+                : "Give him 2 natural ways to answer this question."),
+          },
+        ],
+      },
+    ],
+  });
+  const opts = Array.isArray(raw && raw.englishOptions)
+    ? raw.englishOptions.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 2)
+    : [];
+  if (!opts.length) throw new Error("Aide indisponible.");
+  return {
+    englishOptions: opts,
+    tipFr: String((raw && raw.tipFr) || "").trim(),
+  };
+}
+
+export const GENERATED_TOPICS_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    topics: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          titleFr: { type: "STRING" },
+          subtitleFr: { type: "STRING" },
+          briefEn: { type: "STRING" },
+          starterEn: { type: "STRING" },
+          vocab: { type: "ARRAY", items: { type: "STRING" } },
+          structures: { type: "ARRAY", items: { type: "STRING" } },
+        },
+        required: ["titleFr", "subtitleFr", "briefEn", "starterEn", "vocab", "structures"],
+      },
+    },
+  },
+  required: ["topics"],
+};
+
+export function normalizeGeneratedTopics(raw, band = "intermediate") {
+  const list = Array.isArray(raw && raw.topics) ? raw.topics : [];
+  return list
+    .filter((t) => t && t.titleFr && t.starterEn)
+    .slice(0, 4)
+    .map((t, idx) => ({
+      id: `gen_${Date.now()}_${idx}`,
+      band,
+      category: "generated",
+      recommended: true,
+      generated: true,
+      title: String(t.titleFr).trim(),
+      subtitleFr: String(t.subtitleFr || "").trim(),
+      briefEn: String(t.briefEn || t.titleFr).trim(),
+      starterEn: String(t.starterEn).trim(),
+      vocab: Array.isArray(t.vocab) ? t.vocab.map(String).filter(Boolean).slice(0, 4) : [],
+      structures: Array.isArray(t.structures) ? t.structures.map(String).filter(Boolean).slice(0, 2) : [],
+    }));
+}
+
+export async function generateTopicsForLearner({
+  apiKey,
+  model,
+  measuredLevel = "B1",
+  targetLevel = "B1+",
+  band = "intermediate",
+  interests = [],
+  goals = [],
+  weakSummary = "",
+  signal,
+}) {
+  const raw = await callGemini({
+    apiKey,
+    model,
+    signal,
+    thinking: "low",
+    jsonSchema: GENERATED_TOPICS_SCHEMA,
+    system:
+      "Generate 4 fresh, genuinely engaging English conversation topics tailored to a French-speaking adult. " +
+      `His measured CEFR level is ${measuredLevel}, target zone is ${targetLevel} (${band}). ` +
+      (band === "foundation"
+        ? "Topics MUST be concrete, everyday, practical and accessible (A2/A2+), with simple clear starter questions."
+        : band === "intermediate"
+          ? "Topics MUST invite storytelling, personal experience, comparisons and practical opinions (B1/B1+)."
+          : "Topics MUST invite nuanced debate, strategic trade-offs, leadership or societal reflection (B2/C1).") +
+      ` His interests: ${interests.join(", ") || "data, management, cars, tech, family, travel"}. Goals: ${goals.join(", ") || "speaking naturally at work and in daily life"}. ` +
+      (weakSummary ? `Subtly pick topics that give him chances to practice: ${weakSummary}. ` : "") +
+      "For each topic return titleFr (short catchy French title), subtitleFr (1 concise French line), briefEn (scenario for the coach), starterEn (first spoken question in English at " +
+      targetLevel +
+      "), vocab (4 useful expressions at " +
+      targetLevel +
+      ") and structures (2 natural sentence starters ending with ...). No emoji.",
+    contents: [{ role: "user", parts: [{ text: `Generate 4 topics (seed ${Date.now() % 10000}).` }] }],
+  });
+  const out = normalizeGeneratedTopics(raw, band);
+  if (!out.length) throw new Error("Impossible de générer des sujets.");
+  return out;
+}

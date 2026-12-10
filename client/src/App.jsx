@@ -243,10 +243,8 @@ export default function App() {
             onStartTopic={(topic, cfg) => {
               startAction({
                 type: "topic_session",
-                module: cfg.module,
-                theme: cfg.theme,
-                title: topic.title,
-                objectives: cfg.objectives,
+                topic,
+                cfg,
               });
             }}
           />

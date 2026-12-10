@@ -37,6 +37,7 @@ import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "
 import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS, prepFrames } from "../weakness.js";
 import { computeOnboardingStatus } from "../adaptiveCourse.js";
 import TopicCatalog from "./TopicCatalog.jsx";
+import InteractiveConversation from "../components/InteractiveConversation.jsx";
 
 const OPENING = "Start the conversation naturally with a brief opening and one question aligned with the session objective.";
 
@@ -87,6 +88,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const [diagStart, setDiagStart] = useState("hub");
   const [showFreeExplore, setShowFreeExplore] = useState(false);
   const [homeKeyInput, setHomeKeyInput] = useState("");
+  const [activeChatSession, setActiveChatSession] = useState(null); // { topic, cfg }
   const nextResolverRef = useRef(null);
 
   const runningRef = useRef(false);
@@ -105,7 +107,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   }, [selectedModuleId, state.errors, state.sessions, state.profile.level, curriculum]);
 
   const wotd = useMemo(() => getWordOfTheDay(today), [today]);
-  const live = phase !== "idle";
+  const live = phase !== "idle" || Boolean(activeChatSession);
   const hasBaseline = Boolean(state.profile.baseline);
 
   useEffect(
@@ -161,13 +163,14 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     if (l.type === "mission") {
       const unit = UNITS.find((u) => u.id === l.unitId);
       if (unit) prepareMission(unit);
-    } else if (l.type === "topic_session") {
-      startSession({
-        module: l.module,
-        theme: l.theme,
-        title: l.title,
-        objectives: l.objectives,
-      });
+    } else if (l.type === "topic_session" && l.topic && l.cfg) {
+      if (requireKey()) {
+        setErrMsg("");
+        setDebrief(null);
+        setView("home");
+        setLive(true);
+        setActiveChatSession({ topic: l.topic, cfg: l.cfg });
+      }
     } else if (l.type === "free") startSession();
     else if (l.type === "story") startStory();
     else if (l.type === "drills") startStory("drills");
@@ -676,6 +679,27 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const remaining = Math.max(0, goal - todayMin);
 
   /* ------------------------------ Rendu ---------------------------- */
+  if (activeChatSession && phase !== "analyzing") {
+    return (
+      <InteractiveConversation
+        key={activeChatSession.topic.id}
+        topic={activeChatSession.topic}
+        cfg={activeChatSession.cfg}
+        state={state}
+        today={today}
+        onCancel={() => {
+          setActiveChatSession(null);
+          setLive(false);
+          goTab("discuss");
+        }}
+        onFinishReport={(payload) => {
+          setActiveChatSession(null);
+          finishSession(payload);
+        }}
+      />
+    );
+  }
+
   if (live) {
     const isTest = kind === "test";
     const analyzing = phase === "analyzing";
@@ -1087,12 +1111,13 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         today={today}
         onClose={() => setView("home")}
         onStartTopic={(topic, cfg) => {
-          startSession({
-            module: cfg.module,
-            theme: cfg.theme,
-            title: topic.title,
-            objectives: cfg.objectives,
-          });
+          if (requireKey()) {
+            setErrMsg("");
+            setDebrief(null);
+            setView("home");
+            setLive(true);
+            setActiveChatSession({ topic, cfg });
+          }
         }}
       />
     );

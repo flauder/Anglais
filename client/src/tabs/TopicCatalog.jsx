@@ -1,121 +1,84 @@
 import React, { useState, useMemo } from "react";
-import { canSpeak, speak } from "../speech.js";
 import {
   TOPIC_CATEGORIES,
-  CONVERSATION_TOPICS,
+  CONVERSATION_STYLES,
+  BAND_META,
+  selectTopicsForLevel,
   buildCustomTopic,
   buildTopicConversationConfig,
 } from "../conversationTopics.js";
-import { describeTheta, ensureAbility, overallTheta, challengeLevel } from "../ability.js";
+import { generateTopicsForLearner } from "../gemini.js";
+import { buildWeaknessProfile } from "../weakness.js";
 
 export default function TopicCatalog({ state, today, isMainTab = false, onClose, onStartTopic }) {
   const [cat, setCat] = useState("all");
+  const [styleId, setStyleId] = useState("friendly");
+  const [showOtherLevels, setShowOtherLevels] = useState(false);
   const [customText, setCustomText] = useState("");
-  const [selected, setSelected] = useState(null);
+  const [genTopics, setGenTopics] = useState([]);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genErr, setGenErr] = useState("");
 
-  const ab = useMemo(() => ensureAbility(state.profile, today).ability, [state.profile, today]);
-  const measured = useMemo(() => describeTheta(overallTheta(ab)).level, [ab]);
-  const target = useMemo(() => challengeLevel(ab.domains.speaking.theta, null), [ab]);
+  const settings = state.settings || {};
+  const hasKey = Boolean(String(settings.apiKey || "").trim());
 
-  const filtered = useMemo(
-    () => (cat === "all" ? CONVERSATION_TOPICS : CONVERSATION_TOPICS.filter((t) => t.category === cat)),
-    [cat]
+  const selection = useMemo(
+    () => selectTopicsForLevel(state.profile, today, cat),
+    [state.profile, today, cat]
   );
 
-  function openCustom() {
-    const t = buildCustomTopic(customText);
-    if (!t) return;
-    setSelected(t);
-    setCustomText("");
-  }
+  const recommended = useMemo(() => {
+    const base = selection.topics.filter((t) => t.recommended);
+    return cat === "all" ? [...genTopics, ...base] : base;
+  }, [selection.topics, genTopics, cat]);
 
-  function launchSelected(topic) {
-    const cfg = buildTopicConversationConfig(topic, state.profile, today);
+  const otherLevels = useMemo(
+    () => selection.topics.filter((t) => !t.recommended),
+    [selection.topics]
+  );
+
+  function launchNow(topic) {
+    const cfg = buildTopicConversationConfig(topic, state.profile, today, styleId);
     onStartTopic(topic, cfg);
   }
 
-  /* ---- Fiche de préparation rapide du cours de conversation ---- */
-  if (selected) {
-    const cfg = buildTopicConversationConfig(selected, state.profile, today);
-    return (
-      <div>
-        <div className="ag-row between" style={{ marginTop: 14 }}>
-          <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={() => setSelected(null)}>
-            Tous les sujets
-          </button>
-          <span className="ag-pill">Calibré {cfg.targetLevel}</span>
-        </div>
-
-        <div className="ag-kicker gold" style={{ marginTop: 16 }}>
-          Cours en conversation orale · Niveau {cfg.measuredLevel} → {cfg.targetLevel}
-        </div>
-        <h1 className="ag-title" style={{ marginTop: 6 }}>
-          {selected.title}
-        </h1>
-        <p className="ag-sub">{selected.subtitleFr}</p>
-
-        {/* Expressions et structures du cours à placer pendant la discussion */}
-        <div className="ag-card" style={{ marginTop: 14 }}>
-          <div className="ag-kicker gold">Expressions clés à placer dans l'échange</div>
-          <div className="ag-chipsel" style={{ marginTop: 8 }}>
-            {(selected.vocab || []).map((w) => (
-              <button
-                key={w}
-                type="button"
-                className="ag-chip"
-                style={{ minHeight: 34, padding: "6px 12px", fontSize: 13 }}
-                onClick={() => canSpeak() && speak(w, { voiceURI: state.settings.voiceURI, rate: state.settings.speechRate })}
-                title="Écouter la prononciation"
-              >
-                {w}
-              </button>
-            ))}
-          </div>
-          {canSpeak() ? <p className="ag-note" style={{ marginTop: 6 }}>Touche une expression pour l'écouter avant de parler.</p> : null}
-
-          <div className="ag-kicker gold" style={{ marginTop: 14 }}>Tournures structurantes</div>
-          <div className="ag-frames" style={{ marginTop: 4 }}>
-            {(selected.structures || []).map((s) => (
-              <p key={s}>{s}</p>
-            ))}
-          </div>
-        </div>
-
-        {selected.starterEn ? (
-          <div className="ag-pair" style={{ marginTop: 10 }}>
-            <div className="ag-row between">
-              <span className="tag">Première question du coach</span>
-              {canSpeak() ? (
-                <button
-                  className="ag-btn ghost sm"
-                  onClick={() => speak(selected.starterEn, { voiceURI: state.settings.voiceURI, rate: state.settings.speechRate })}
-                >
-                  Écouter
-                </button>
-              ) : null}
-            </div>
-            <div className="now" style={{ marginTop: 6 }}>“{selected.starterEn}”</div>
-          </div>
-        ) : null}
-
-        <div className="ag-goals">
-          <div className="ag-kicker">Déroulement du cours oral</div>
-          {cfg.objectives.map((o, idx) => (
-            <p key={idx}>
-              <span>{idx + 1}</span>
-              {o}
-            </p>
-          ))}
-        </div>
-
-        <button className="ag-btn wide" style={{ marginTop: 16 }} onClick={() => launchSelected(selected)}>
-          Démarrer la conversation orale
-        </button>
-      </div>
-    );
+  function launchCustom() {
+    const t = buildCustomTopic(customText, selection.measuredLevel);
+    if (!t) return;
+    setCustomText("");
+    launchNow(t);
   }
 
-  /* ---- Catalogue de tous les sujets + sujet libre ---- */
+  async function generateFreshTopics() {
+    if (!hasKey || genLoading) return;
+    setGenLoading(true);
+    setGenErr("");
+    try {
+      const weak = buildWeaknessProfile({
+        sessions: state.sessions,
+        errors: state.errors,
+        vocabCards: state.profile.vocabCards || [],
+        pronunciation: state.profile.pronunciation || [],
+      });
+      const fresh = await generateTopicsForLearner({
+        apiKey: settings.apiKey,
+        model: settings.model,
+        measuredLevel: selection.measuredLevel,
+        targetLevel: selection.targetLevel,
+        band: selection.userBand,
+        interests: settings.interests || [],
+        goals: settings.goals || [],
+        weakSummary: weak.top.slice(0, 3).map((w) => w.title).join(", "),
+      });
+      setGenTopics(fresh);
+      setCat("all");
+    } catch (e) {
+      setGenErr(e.message || "Impossible de générer de nouvelles thématiques.");
+    } finally {
+      setGenLoading(false);
+    }
+  }
+
   return (
     <div>
       {!isMainTab && onClose ? (
@@ -123,46 +86,82 @@ export default function TopicCatalog({ state, today, isMainTab = false, onClose,
           <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={onClose}>
             Retour
           </button>
-          <span className="ag-kicker">Discussion orale · {target}</span>
+          <span className="ag-kicker">Discussion interactive · {selection.targetLevel}</span>
         </div>
       ) : (
-        <div className="ag-kicker gold" style={{ marginTop: 14 }}>
-          Discussion orale avec le coach · Niveau {target}
+        <div className="ag-row between" style={{ marginTop: 14 }}>
+          <span className="ag-kicker gold">Discussion interactive adaptée à ton niveau</span>
+          <span className="ag-pill">{selection.measuredLevel} → {selection.targetLevel}</span>
         </div>
       )}
 
       <h1 className="ag-title" style={{ marginTop: 8 }}>
-        Choisis un sujet, <em>on discute à voix haute.</em>
+        On discute vraiment, <em>à ton niveau.</em>
       </h1>
       <p className="ag-sub">
-        On échange librement en anglais sur le sujet choisi. À la fin de la discussion, le coach te dresse un compte rendu complet : ce que tu as bien fait, ce qui n'allait pas et comment le dire naturellement.
+        Thématiques calibrées pour <b>{selection.bandLabel.toLowerCase()}</b>. Tu échanges en direct avec lui (réécoute, aide en 1 clic si un mot t'échappe, micro-corrections au fil de l'eau) et tu reçois ton compte rendu à la fin.
       </p>
 
-      {/* Sujet 100 % libre */}
-      <div className="ag-card ag-hero" style={{ marginTop: 14 }}>
-        <div className="ag-kicker gold">Ton propre sujet (illimité)</div>
-        <p className="ag-note ink" style={{ marginTop: 4 }}>
-          Envie de parler d'une réunion demain, d'un match, d'une actualité ou d'un projet précis ?
+      {/* Posture d'échange du partenaire */}
+      <div className="ag-card" style={{ marginTop: 14, padding: 14 }}>
+        <div className="ag-kicker">Ton d'échange avec lui</div>
+        <div className="ag-chips" style={{ marginTop: 8 }}>
+          {CONVERSATION_STYLES.map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              className="ag-chip"
+              data-on={styleId === st.id ? "1" : "0"}
+              onClick={() => setStyleId(st.id)}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+        <p className="ag-note" style={{ marginTop: 6 }}>
+          {(CONVERSATION_STYLES.find((s) => s.id === styleId) || CONVERSATION_STYLES[0]).descFr}.
         </p>
-        <div className="ag-row" style={{ marginTop: 10 }}>
+      </div>
+
+      {/* Lancer un sujet libre en 1 clic */}
+      <div className="ag-card ag-hero">
+        <div className="ag-kicker gold">Parler de ton propre sujet maintenant</div>
+        <div className="ag-row" style={{ marginTop: 8 }}>
           <input
             className="ag-input"
-            style={{ flex: 1, minWidth: 180, padding: "10px 12px" }}
+            style={{ flex: 1, minWidth: 170, padding: "10px 12px" }}
             value={customText}
-            placeholder="Ex. Préparer mon point budget Q1, Le dernier GP de F1..."
+            placeholder="Ex. Mon point projet de demain, Une actu, Mes vacances..."
             onChange={(e) => setCustomText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && customText.trim() && openCustom()}
+            onKeyDown={(e) => e.key === "Enter" && customText.trim() && launchCustom()}
           />
-          <button className="ag-btn sm" disabled={!customText.trim()} onClick={openCustom}>
-            Préparer
+          <button className="ag-btn sm" disabled={!customText.trim()} onClick={launchCustom}>
+            Discuter
           </button>
         </div>
       </div>
 
-      {/* Catégories de sujets */}
-      <div className="ag-chips" style={{ margin: "12px 0" }}>
+      {/* Bouton de génération de thématiques fraîches sur mesure */}
+      {hasKey ? (
+        <div style={{ marginBottom: 12 }}>
+          <button
+            type="button"
+            className="ag-btn ghost wide"
+            disabled={genLoading}
+            onClick={generateFreshTopics}
+          >
+            {genLoading
+              ? `Création de 4 sujets pour ton niveau ${selection.targetLevel}...`
+              : `Proposer 4 nouveaux sujets sur mesure (niveau ${selection.targetLevel})`}
+          </button>
+          {genErr ? <div className="ag-alert" style={{ marginTop: 8 }}>{genErr}</div> : null}
+        </div>
+      ) : null}
+
+      {/* Filtre par thématique */}
+      <div className="ag-chips" style={{ margin: "10px 0 14px" }}>
         <button className="ag-chip" data-on={cat === "all" ? "1" : "0"} onClick={() => setCat("all")}>
-          Tous ({CONVERSATION_TOPICS.length})
+          Pour mon niveau ({recommended.length})
         </button>
         {TOPIC_CATEGORIES.map((c) => (
           <button key={c.id} className="ag-chip" data-on={cat === c.id ? "1" : "0"} onClick={() => setCat(c.id)}>
@@ -171,22 +170,52 @@ export default function TopicCatalog({ state, today, isMainTab = false, onClose,
         ))}
       </div>
 
-      {filtered.map((t) => {
+      {/* Thématiques calibrées sur le niveau de l'utilisateur : 1 clic = la discussion démarre */}
+      {recommended.map((t) => {
         const catObj = TOPIC_CATEGORIES.find((c) => c.id === t.category);
         return (
-          <button key={t.id} className="ag-unit" onClick={() => setSelected(t)}>
+          <button key={t.id} className="ag-unit cur" onClick={() => launchNow(t)}>
             <div className="top">
-              <span>{catObj ? catObj.label : "Sujet"}</span>
-              <span>Cours oral · {target}</span>
+              <span>{t.generated ? "Sur mesure pour toi" : catObj ? catObj.label : "Sujet"}</span>
+              <span>Adapté {selection.targetLevel} · Lancer</span>
             </div>
             <div className="nm">{t.title}</div>
             <div className="gl">{t.subtitleFr}</div>
-            <div className="gl" style={{ color: "var(--gold)", marginTop: 4 }}>
-              Expressions : {t.vocab.slice(0, 3).join(" · ")}
-            </div>
+            {t.starterEn ? (
+              <div className="gl" style={{ color: "var(--ink)", fontStyle: "italic", marginTop: 5 }}>
+                “{t.starterEn}”
+              </div>
+            ) : null}
           </button>
         );
       })}
+
+      {/* Accès optionnel aux thématiques des autres niveaux */}
+      {otherLevels.length > 0 ? (
+        <div style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="ag-linkbtn"
+            onClick={() => setShowOtherLevels((v) => !v)}
+          >
+            {showOtherLevels
+              ? "Masquer les sujets des autres niveaux"
+              : `Voir aussi ${otherLevels.length} sujets d'autres paliers (plus simples ou plus avancés)`}
+          </button>
+          {showOtherLevels
+            ? otherLevels.map((t) => (
+                <button key={t.id} className="ag-unit" onClick={() => launchNow(t)}>
+                  <div className="top">
+                    <span>{(BAND_META[t.band] || {}).label || t.band}</span>
+                    <span>Lancer</span>
+                  </div>
+                  <div className="nm">{t.title}</div>
+                  <div className="gl">{t.subtitleFr}</div>
+                </button>
+              ))
+            : null}
+        </div>
+      ) : null}
     </div>
   );
 }

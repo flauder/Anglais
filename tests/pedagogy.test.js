@@ -916,28 +916,57 @@ test("révision automatique sans choix : file unifiée priorisée et notation ob
 
 import {
   TOPIC_CATEGORIES,
+  CONVERSATION_STYLES,
   CONVERSATION_TOPICS,
+  levelBand,
+  selectTopicsForLevel,
   buildCustomTopic,
   buildTopicConversationConfig,
 } from "../client/src/conversationTopics.js";
+import { normalizeInteractiveTurn, normalizeGeneratedTopics } from "../client/src/gemini.js";
 
-test("cours en conversation orale : 17 sujets variés en 5 catégories, sujet libre et calibrage sur le niveau mesuré", () => {
+test("conversation interactive adaptée au niveau : thématiques filtrées par bande CEFR (A2, B1, B2), postures et tours interactifs", () => {
   assert.equal(TOPIC_CATEGORIES.length, 5);
+  assert.equal(CONVERSATION_STYLES.length, 3);
   assert.ok(CONVERSATION_TOPICS.length >= 17);
-  CONVERSATION_TOPICS.forEach((t) => {
-    assert.ok(t.id && t.title && t.briefEn, t.id);
-    assert.ok(Array.isArray(t.vocab) && t.vocab.length >= 3, t.id);
-    assert.ok(Array.isArray(t.structures) && t.structures.length >= 2, t.id);
-  });
+  assert.equal(levelBand("A2+"), "foundation");
+  assert.equal(levelBand("B1+"), "intermediate");
+  assert.equal(levelBand("B2"), "advanced");
 
-  const custom = buildCustomTopic("Préparer ma réunion budget Q1 avec Londres");
-  assert.ok(custom && custom.category === "custom");
+  // Un profil A2 reçoit en premier les sujets 'foundation' ; un profil B2 reçoit 'advanced'
+  const stA2 = P.buildInitialState("2026-12-10");
+  Object.keys(stA2.profile.ability.domains).forEach((k) => (stA2.profile.ability.domains[k] = { theta: 0.4, n: 10 }));
+  const selA2 = selectTopicsForLevel(stA2.profile, "2026-12-10");
+  assert.equal(selA2.userBand, "foundation");
+  assert.equal(selA2.topics[0].band, "foundation");
+
+  const stB2 = P.buildInitialState("2026-12-10");
+  Object.keys(stB2.profile.ability.domains).forEach((k) => (stB2.profile.ability.domains[k] = { theta: 4.2, n: 10 }));
+  const selB2 = selectTopicsForLevel(stB2.profile, "2026-12-10");
+  assert.equal(selB2.userBand, "advanced");
+  assert.equal(selB2.topics[0].band, "advanced");
+
+  const custom = buildCustomTopic("Préparer ma réunion budget Q1 avec Londres", "B2");
+  assert.ok(custom && custom.band === "advanced");
   assert.equal(buildCustomTopic("   "), null);
 
-  const st = P.buildInitialState("2026-12-09");
-  st.profile.ability.domains.speaking = { theta: 3.1, n: 10 }; // B1+ -> cible B2
-  const cfg = buildTopicConversationConfig(CONVERSATION_TOPICS[0], st.profile, "2026-12-09");
-  assert.equal(cfg.targetLevel, "B2");
-  assert.ok(cfg.module.objectivePrompt.includes("B2"));
-  assert.equal(cfg.objectives.length, 3);
+  const cfg = buildTopicConversationConfig(selB2.topics[0], stB2.profile, "2026-12-10", "challenger");
+  assert.equal(cfg.style.id, "challenger");
+  assert.ok(cfg.module.objectivePrompt.includes("devil's advocate"));
+
+  const turn = normalizeInteractiveTurn({
+    replyEn: "That makes sense. How did your team react?",
+    recastEn: "We ended up delaying the launch.",
+    recastNoteFr: "end up + verbe en -ing",
+    followUpIdeasEn: ["At first they were ...", "Honestly, it was ..."],
+  });
+  assert.ok(turn && turn.recastEn);
+  assert.equal(turn.followUpIdeasEn.length, 2);
+  assert.equal(normalizeInteractiveTurn({}), null);
+
+  const gen = normalizeGeneratedTopics({
+    topics: [{ titleFr: "Sujet IA", subtitleFr: "Sous-titre", briefEn: "AI topic", starterEn: "How do you use AI?", vocab: ["ROI"], structures: ["In practice ..."] }],
+  }, "advanced");
+  assert.equal(gen.length, 1);
+  assert.equal(gen[0].generated, true);
 });

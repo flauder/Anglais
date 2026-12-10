@@ -469,3 +469,22 @@ a.ag-btn { display: inline-flex; align-items: center; justify-content: center; t
 .ag-tile { border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); border-radius: 12px; padding: 9px 13px; font-size: 14px; font-weight: 500; min-height: 38px; transition: transform 0.1s ease, opacity 0.15s ease; }
 .ag-tile.on { background: linear-gradient(135deg, var(--gold-a), var(--gold-b)); color: var(--on-gold); border-color: transparent; font-weight: 600; }
 .ag-tile.used { opacity: 0.28; }
+
+/* ---- Fil de conversation interactive ---- */
+.ag-chat { display: flex; flex-direction: column; min-height: calc(100dvh - 170px); }
+.ag-chat-feed { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 6px 0 14px; }
+.ag-bubble { border-radius: 20px; padding: 13px 15px; border: 1px solid var(--line); max-width: 92%; }
+.ag-bubble.coach { align-self: flex-start; background: var(--panel); border-top-left-radius: 6px; }
+.ag-bubble.user { align-self: flex-end; background: linear-gradient(155deg, var(--panel), var(--gold-soft)); border-color: var(--line-strong); border-top-right-radius: 6px; }
+.ag-bubble.user.live { border-style: dashed; border-color: var(--gold); }
+.ag-bubble-txt { margin: 4px 0 0; font-family: var(--serif); font-size: 20px; line-height: 1.35; color: var(--ink); }
+.ag-bubble.user .ag-bubble-txt { font-family: var(--sans); font-size: 15px; line-height: 1.5; }
+
+.ag-mini { border: 1px solid var(--line-strong); background: var(--panel2); color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 11px; min-height: 24px; }
+.ag-recast { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--line-strong); }
+.ag-recast .tag { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold); }
+.ag-recast .now { font-family: var(--serif); font-size: 17px; color: var(--ink); margin-top: 3px; line-height: 1.3; }
+.ag-recast .nt { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+.ag-chat-assist { margin-top: 4px; margin-bottom: 10px; }
+.ag-chat-bar { position: sticky; bottom: calc(88px + env(safe-area-inset-bottom)); background: var(--nav-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--line-strong); border-radius: 22px; padding: 10px; }

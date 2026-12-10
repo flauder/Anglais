@@ -1,22 +1,71 @@
 /* ------------------------------------------------------------------ */
-/* Cours de conversation orale : large choix de sujets (pro, actu,     */
-/* société, quotidien, voyages, débats) + sujet personnalisé libre,    */
-/* adaptés au niveau mesuré de l'utilisateur (+1 cran).                */
+/* Thématiques de conversation adaptées au niveau réel de la personne  */
+/* (A2/A2+, B1/B1+, B2/C1) + postures d'échange et génération infinie. */
 /* Fichier pur et testable, sans dépendance React ni navigateur.       */
 /* ------------------------------------------------------------------ */
 
-import { challengeLevel, describeTheta, ensureAbility, overallTheta } from "./ability.js";
+import { challengeLevel, describeTheta, ensureAbility, levelIdx, overallTheta } from "./ability.js";
 
 export const TOPIC_CATEGORIES = [
-  { id: "work", label: "Travail & Leadership" },
-  { id: "tech", label: "IA, Tech & Société" },
-  { id: "life", label: "Vie, Culture & Quotidien" },
-  { id: "travel", label: "Voyages & Imprévus" },
-  { id: "debate", label: "Débats & Opinions" },
+  { id: "work", label: "Travail & Équipe" },
+  { id: "daily", label: "Quotidien & Loisirs" },
+  { id: "travel", label: "Voyages & Situations" },
+  { id: "tech", label: "IA, Tech & Auto" },
+  { id: "debate", label: "Idées & Débats" },
 ];
 
-const T = (id, category, title, subtitleFr, briefEn, starterEn, vocab, structures) => ({
+export const CONVERSATION_STYLES = [
+  {
+    id: "friendly",
+    label: "Discussion naturelle",
+    descFr: "Échange fluide, rebonds curieux et relances bienveillantes",
+    promptEn: "Act as a warm, genuinely curious native colleague or friend over coffee. Share a brief personal reaction or observation (1 sentence) before asking an open follow-up question.",
+  },
+  {
+    id: "challenger",
+    label: "Débat & challenge",
+    descFr: "Te pousse à argumenter, nuancer et défendre ton point de vue",
+    promptEn: "Act as a sharp, constructive conversation partner who plays devil's advocate politely. Acknowledge his point, offer a counter-angle or edge case, and ask how he would handle or justify it.",
+  },
+  {
+    id: "realworld",
+    label: "Situation concrète",
+    descFr: "On résout un vrai cas pratique ou un imprévu ensemble",
+    promptEn: "Put both of you inside the concrete real-life situation. React realistically to what he proposes, introduce small practical constraints, and move toward a concrete decision.",
+  },
+];
+
+/* Paliers d'adaptation : chaque thématique appartient à une bande CEFR
+   ('foundation' = A2/A2+, 'intermediate' = B1/B1+, 'advanced' = B2/B2+/C1)
+   pour que le sujet lui-même corresponde au niveau de la personne. */
+export function levelBand(level) {
+  const idx = levelIdx(level || "B1");
+  if (idx <= 1) return "foundation"; // A2, A2+
+  if (idx <= 3) return "intermediate"; // B1, B1+
+  return "advanced"; // B2, B2+, C1
+}
+
+export const BAND_META = {
+  foundation: {
+    label: "Concret & accessible (A2 – A2+)",
+    coachGuidanceEn:
+      "Keep your sentences clear, concrete and relatively short (12-18 words). Use everyday high-frequency vocabulary, speak about concrete facts, habits and immediate situations, and help him build confidence with complete sentences.",
+  },
+  intermediate: {
+    label: "Expériences & explications (B1 – B1+)",
+    coachGuidanceEn:
+      "Speak naturally at a clear B1+/B2 pace. Push him to connect ideas (because, so, although, whereas), tell past experiences vs current situations, compare two options and give concrete examples.",
+  },
+  advanced: {
+    label: "Nuances, stratégie & débat (B2 – C1)",
+    coachGuidanceEn:
+      "Speak like an educated native peer at B2+/C1: idiomatic expressions, nuanced trade-offs, hypotheticals and subtle objections. Push him for precision, structured arguments and spontaneous reformulation.",
+  },
+};
+
+const T = (id, band, category, title, subtitleFr, briefEn, starterEn, vocab, structures) => ({
   id,
+  band,
   category,
   title,
   subtitleFr,
@@ -27,209 +76,265 @@ const T = (id, category, title, subtitleFr, briefEn, starterEn, vocab, structure
 });
 
 export const CONVERSATION_TOPICS = [
-  /* ---- Travail & Leadership ---- */
+  /* ===================== PALIER A2 / A2+ (CONCRET & ACCESSIBLE) ===================== */
   T(
-    "top_remote",
+    "fnd_workday",
+    "foundation",
     "work",
-    "Télétravail vs bureau",
-    "Productivité, cohésion d'équipe et équilibre au quotidien.",
-    "remote work versus working from the office: productivity, team culture, trust and hybrid rules",
-    "How does your company handle remote work right now, and what works or doesn't work for your team?",
-    ["hybrid policy", "team cohesion", "to micro-manage", "flexibility"],
-    ["While remote work saves time, ...", "It depends on how autonomous the team is."]
+    "Ma journée type au travail",
+    "Parler simplement de ton poste, de tes horaires et de ce que tu fais chaque jour.",
+    "his typical workday, main tasks, meetings, colleagues and what makes a good day at work",
+    "Walk me through a typical Tuesday for you: how does your workday usually start?",
+    ["in the morning", "in charge of", "team meeting", "to deal with"],
+    ["I usually start at ...", "Most of my day is spent ..."]
   ),
   T(
-    "top_ai_work",
-    "work",
-    "L'IA dans mon métier",
-    "Ce que l'IA change concrètement dans la data et les équipes.",
-    "how AI tools are changing daily work, data analysis, automation, fears and real productivity gains",
-    "Where do you see AI actually saving time in your daily work, and where is it still overrated?",
-    ["to automate", "overrated", "time-consuming", "human oversight"],
-    ["We use it to ..., whereas ...", "The main risk is that ..."]
+    "fnd_weekend",
+    "foundation",
+    "daily",
+    "Mon dernier week-end et mes projets",
+    "Raconter ce que tu as fait ce week-end et ce qui est prévu cette semaine.",
+    "what he did last weekend, family activities, rest, hobbies and plans for the coming weekend",
+    "How was your weekend? Did you do anything relaxing, or was it busy with family?",
+    ["to catch up", "outdoors", "quiet weekend", "looking forward to"],
+    ["Last weekend, we went ...", "Next weekend, I plan to ..."]
   ),
   T(
-    "top_difficult_decision",
-    "work",
-    "Une décision difficile au travail",
-    "Raconter un arbitrage, un projet tendu ou un changement de cap.",
-    "a tough professional decision, weighing trade-offs under pressure, lessons learned and team reaction",
-    "Tell me about a tough decision you had to make at work recently. What were the options on the table?",
-    ["trade-off", "under pressure", "to push back", "in hindsight"],
-    ["If we had waited longer, we would have ...", "I decided to ... because ..."]
-  ),
-  T(
-    "top_good_manager",
-    "work",
-    "Qu'est-ce qu'un bon manager ?",
-    "Autonomie, exigence, retours honnêtes et erreurs de management.",
-    "what makes a great manager versus a bad one, giving feedback, delegating and motivating people",
-    "Thinking about the best manager you have ever had, what did they do differently from the others?",
-    ["to delegate", "trustworthy", "constructive feedback", "accountable"],
-    ["A good manager lets you ..., instead of ...", "What matters most to me is ..."]
-  ),
-
-  /* ---- IA, Tech & Société ---- */
-  T(
-    "top_screens",
-    "tech",
-    "Les écrans et nos enfants",
-    "Téléphones, réseaux sociaux, règles à la maison et attention.",
-    "smartphones, social media and children or teenagers: family rules, attention span and real-world habits",
-    "Do you think smartphones and social media are harder to manage for kids today than TV was for our generation?",
-    ["screen time", "attention span", "to set boundaries", "addictive"],
-    ["Compared to when we were kids, ...", "I try to make sure that ..."]
-  ),
-  T(
-    "top_cars_future",
-    "tech",
-    "Voitures électriques et mobilité",
-    "Transition automobile, prix, autonomie et habitudes de conduite.",
-    "electric cars, the future of the automotive industry, charging infrastructure, cost and driving habits",
-    "Are you convinced by electric cars today, or do you feel the transition is happening too fast?",
-    ["range anxiety", "charging station", "cost-effective", "in the long run"],
-    ["Even though electric cars are cleaner, ...", "In five years, I expect people to ..."]
-  ),
-  T(
-    "top_news_overload",
-    "tech",
-    "Surcharge d'infos et actualités",
-    "Comment s'informer sans se laisser envahir par le bruit continu.",
-    "news overload, notifications, staying informed without stress and trusting information online",
-    "How do you keep up with the news today without feeling overwhelmed by constant notifications?",
-    ["overwhelming", "reliable source", "to switch off", "headline"],
-    ["I used to check the news all day, but now ...", "It helps me focus on ..."]
-  ),
-
-  /* ---- Vie, Culture & Quotidien ---- */
-  T(
-    "top_sport_energy",
-    "life",
-    "Sport, santé et énergie",
-    "Tenir une routine malgré un agenda chargé.",
-    "staying fit, sports habits, sleep, managing stress and finding time in a busy week",
-    "With a busy job and family life, how do you manage to keep your energy up during the week?",
-    ["daily routine", "to unwind", "consistent", "lack of time"],
-    ["Whenever I skip exercise, I notice that ...", "I have been trying to ... for ..."]
-  ),
-  T(
-    "top_movies_series",
-    "life",
-    "Un film ou une série marquante",
-    "Raconter l'intrigue, donner son avis sans spoiler et recommander.",
-    "a memorable movie, series or book: plot, characters, why it stood out and recommendations",
-    "What is the best series or movie you have watched recently, and why would you recommend it?",
-    ["plot twist", "well-written", "worth watching", "character"],
-    ["It tells the story of someone who ...", "What I liked most about it was ..."]
-  ),
-  T(
-    "top_food_cooking",
-    "life",
-    "Cuisine, restos et bonnes tables",
-    "Plats préférés, cuisiner à la maison vs sortir au restaurant.",
-    "food culture, cooking at home on weeknights, favourite restaurants and memorable meals",
-    "Do you enjoy cooking during the week, or is it mostly about keeping things quick and simple?",
-    ["from scratch", "value for money", "comfort food", "to book a table"],
-    ["On weekdays I tend to ..., whereas on weekends ...", "The best meal I have ever had was ..."]
-  ),
-  T(
-    "top_parenting",
-    "life",
-    "Transmettre aux enfants",
-    "Éducation, autonomie, école et valeurs importantes aujourd'hui.",
-    "raising kids today, school pressure, independence and the values that matter most in adult life",
-    "What is one skill or value schools don't really teach, that you think every kid needs today?",
-    ["self-confidence", "curiosity", "to figure things out", "open-minded"],
-    ["I want kids to understand that ...", "The earlier they learn to ..., the better."]
-  ),
-
-  /* ---- Voyages & Imprévus ---- */
-  T(
-    "top_best_trip",
+    "fnd_hotel_resto",
+    "foundation",
     "travel",
-    "Un voyage qui t'a marqué",
-    "Destination, surprises sur place et souvenirs forts.",
-    "a memorable trip abroad, cultural surprises, places off the beaten track and travel stories",
-    "What is one place you have travelled to that really surprised you, for better or for worse?",
-    ["off the beaten track", "breathtaking", "overcrowded", "unexpected"],
-    ["I had never seen ... before I went to ...", "If I went back, I would ..."]
+    "Au restaurant et à l'hôtel à l'étranger",
+    "Commander, poser des questions pratiques et régler un petit souci simplement.",
+    "ordering at a restaurant abroad, asking for recommendations, checking into a hotel and asking practical questions",
+    "Imagine you just arrived in London for two days. What kind of place do you look for to have dinner on the first night?",
+    ["to book a table", "local dish", "included", "could we have"],
+    ["Could you recommend ...?", "I'd rather have ..."]
   ),
   T(
-    "top_travel_mishap",
-    "travel",
-    "Galères de voyage et imprévus",
-    "Vol annulé, bagage perdu, malentendu en anglais et débrouille.",
-    "travel mishaps: delayed flights, lost luggage, hotel mix-ups and solving unexpected problems abroad",
-    "Have you ever had a trip where things went completely wrong? How did you sort it out?",
-    ["delayed flight", "to sort out", "refund", "stressful"],
-    ["We ended up having to ...", "Luckily, we managed to ..."]
+    "fnd_hobbies",
+    "foundation",
+    "daily",
+    "Ce que j'aime faire pour décompresser",
+    "Sport, séries, cuisine ou sorties : parler de tes goûts naturellement.",
+    "free time after work, sports, music, watching series, cooking and how he relaxes",
+    "After a long day at work, what is your favourite way to switch off and relax?",
+    ["to unwind", "twice a week", "keen on", "it helps me"],
+    ["When I have free time, I like ...", "I've been interested in ..."]
   ),
   T(
-    "top_live_abroad",
-    "travel",
-    "Vivre un an à l'étranger",
-    "Dans quel pays partir, pour quel rythme de vie et quels défis.",
-    "living abroad for a year: choosing a city or country, lifestyle changes, language and adaptation",
-    "If you could live and work in any English-speaking city for one year, where would you go and why?",
-    ["quality of life", "cost of living", "to settle in", "pace of life"],
-    ["If I had the chance to move, I'd pick ...", "The hardest part would probably be ..."]
+    "fnd_car_daily",
+    "foundation",
+    "tech",
+    "Ma voiture et mes trajets",
+    "Parler conduite, trajets quotidiens et ce que tu regardes dans une voiture.",
+    "driving habits, daily commute, what he likes in a car, comfort vs consumption",
+    "Do you drive to work every day, or do you mostly use your car on weekends and trips?",
+    ["daily commute", "reliable", "fuel consumption", "comfortable"],
+    ["It takes me about ... to get to ...", "What I like most is ..."]
   ),
 
-  /* ---- Débats & Opinions ---- */
+  /* ===================== PALIER B1 / B1+ (EXPÉRIENCES & EXPLICATIONS) ===================== */
   T(
-    "top_four_day_week",
-    "debate",
-    "La semaine de 4 jours",
-    "Vraie avancée ou casse-tête d'organisation pour les entreprises ?",
-    "the four-day workweek debate: productivity, customer service, stress and whether it works in every sector",
-    "Some companies are testing a four-day workweek for the same pay. Could that realistically work in your industry?",
-    ["productivity", "burnout", "realistic", "workload"],
-    ["In theory it sounds great; however, ...", "It would only work if ..."]
+    "int_remote",
+    "intermediate",
+    "work",
+    "Télétravail vs présence au bureau",
+    "Expliquer comment ton équipe s'organise, les vrais avantages et les limites.",
+    "remote work versus working from the office: productivity, team spirit, meetings and personal balance",
+    "How does your team split the week between home and the office right now, and does that balance work for you?",
+    ["hybrid policy", "team spirit", "to focus on", "face-to-face"],
+    ["When I need to focus, I prefer ..., whereas ...", "It depends on the kind of meeting."]
   ),
   T(
-    "top_luck_effort",
-    "debate",
-    "Talent, travail ou chance ?",
-    "Ce qui fait vraiment réussir une carrière ou un projet.",
-    "the role of hard work, timing, network and luck in career success, with personal examples",
-    "When you look at people who succeed in their career, how much of it comes down to hard work versus luck and timing?",
-    ["turning point", "opportunity", "mindset", "network"],
-    ["Hard work is essential, although ...", "Looking back, I realise that ..."]
+    "int_project_story",
+    "intermediate",
+    "work",
+    "Un projet dont je suis fier",
+    "Raconter un projet du début à aujourd'hui : obstacle rencontré et résultat.",
+    "telling the story of a real work project: what the problem was, how the team solved it, and results today",
+    "Tell me about a project at work that started out difficult, but turned out well in the end. What happened?",
+    ["to roll out", "obstacle", "turned out", "since then"],
+    ["At first we struggled with ..., so we ...", "Since we launched it, ..."]
   ),
   T(
-    "top_city_country",
+    "int_best_trip",
+    "intermediate",
+    "travel",
+    "Un voyage marquant (ou une vraie galère)",
+    "Raconter une destination qui t'a surpris ou un imprévu qu'il a fallu gérer.",
+    "a memorable trip or travel mishap abroad, cultural surprises, solving unexpected issues",
+    "What is one trip that didn't go as planned, or a place that completely surprised you?",
+    ["unexpected", "to sort out", "off the beaten track", "worth it"],
+    ["We ended up having to ...", "What surprised me most was ..."]
+  ),
+  T(
+    "int_screens_kids",
+    "intermediate",
+    "daily",
+    "Les écrans, les enfants et les règles à la maison",
+    "Comparer notre enfance à aujourd'hui et expliquer comment tu poses un cadre.",
+    "smartphones, teenagers and children, family rules around screen time, school and independence",
+    "How do you handle phones and screen time at home without turning every evening into a negotiation?",
+    ["screen time", "to set rules", "compared to", "reasonable"],
+    ["Compared to when we were kids, ...", "I try to make sure they ..."]
+  ),
+  T(
+    "int_ev_cars",
+    "intermediate",
+    "tech",
+    "Passer ou non à la voiture électrique",
+    "Comparer thermique, hybride et électrique sur le prix, l'usage et l'autonomie.",
+    "electric vs hybrid vs petrol cars in real life: price, charging on holidays, reliability and resale value",
+    "If you had to change cars tomorrow, would you go full electric, hybrid, or stick to petrol—and why?",
+    ["charging station", "long-distance", "cost-effective", "resale value"],
+    ["For daily trips it makes sense, but ...", "I'd wait until ..."]
+  ),
+  T(
+    "int_series_movie",
+    "intermediate",
+    "daily",
+    "Une série ou un film à recommander",
+    "Résumer l'histoire sans spoiler et expliquer pourquoi ça vaut le détour.",
+    "recommending a great series, movie or documentary: storyline, atmosphere and why it hooked him",
+    "Have you watched a series or movie recently that really hooked you from the first episode?",
+    ["plot", "character", "worth watching", "well-paced"],
+    ["It's about someone who ...", "The reason it works so well is ..."]
+  ),
+  T(
+    "int_sport_energy",
+    "intermediate",
+    "daily",
+    "Tenir une routine sport & énergie",
+    "Expliquer comment garder la forme avec un boulot prenant et la vie de famille.",
+    "keeping energy high during busy workweeks: sport, sleep, motivation and realistic routines",
+    "With work and family, what actually works for you to stay fit and keep your energy up?",
+    ["consistent", "lack of time", "to clear my head", "habit"],
+    ["Whenever I skip it for a week, ...", "I've been trying to ..."]
+  ),
+
+  /* ===================== PALIER B2 / C1 (NUANCES, STRATÉGIE & DÉBATS) ===================== */
+  T(
+    "adv_ai_jobs",
+    "advanced",
+    "tech",
+    "L'IA va-t-elle vraiment transformer nos métiers ?",
+    "Distinguer le buzz des vrais gains dans la data, le management et la décision.",
+    "AI in corporate data and operations: hype vs measurable ROI, governance, team adoption and critical thinking",
+    "In data and operations, where do you see AI delivering real ROI today—and where is it mostly executive hype?",
+    ["measurable ROI", "overhyped", "bottleneck", "human judgement"],
+    ["While AI speeds up ..., the real bottleneck remains ...", "Unless the underlying data is clean, ..."]
+  ),
+  T(
+    "adv_tough_tradeoff",
+    "advanced",
+    "work",
+    "Trancher entre vitesse et qualité",
+    "Défendre un arbitrage stratégique face à une direction pressée.",
+    "executive trade-offs between shipping fast and building clean architecture or reliable data pipelines",
+    "When senior leadership pushes for a fast release that you know creates technical debt, how do you push back constructively?",
+    ["trade-off", "short-term gain", "to push back", "in the long run"],
+    ["If we cut corners now, we'll end up paying for it when ...", "While I understand the urgency, ..."]
+  ),
+  T(
+    "adv_four_day",
+    "advanced",
     "debate",
-    "Grande ville vs calme au vert",
-    "Où vit-on le mieux aujourd'hui quand on travaille ?",
-    "living in a major city versus a smaller town or the countryside: transport, opportunities, space and calm",
-    "As remote work grows, do big cities still make sense, or is life better in a smaller town?",
-    ["commute", "peace and quiet", "cultural life", "trade-off"],
-    ["Living in a big city gives you ..., whereas ...", "At this stage of my life, I prefer ..."]
+    "La semaine de 4 jours : progrès ou mirage ?",
+    "Débattre de l'impact réel sur les clients, la charge mentale et l'équité entre métiers.",
+    "debating the 4-day workweek across operational vs office roles: productivity, fairness and customer service",
+    "Some companies claim a four-day workweek boosts productivity with zero downside. Do you buy that argument in an operational business?",
+    ["operational constraint", "unrealistic", "burnout", "to compress"],
+    ["It may work for ..., whereas in customer-facing roles ...", "The unintended consequence would be ..."]
+  ),
+  T(
+    "adv_leadership",
+    "advanced",
+    "work",
+    "Pourquoi de bons experts font parfois de mauvais managers",
+    "Analyser la transition expert → leader, la délégation et la culture du feedback.",
+    "why top technical performers often struggle when promoted to management: ego, delegation, ambiguity and trust",
+    "Companies love promoting their best technical expert into management—and often regret it. Why does that transition fail so often?",
+    ["to micro-manage", "empowerment", "mindset shift", "accountability"],
+    ["Being great at solving problems yourself is very different from ...", "Had I known earlier that ..."]
+  ),
+  T(
+    "adv_city_future",
+    "advanced",
+    "debate",
+    "Faut-il encore vivre dans une grande métropole ?",
+    "Peser opportunités de carrière, coût de la vie, mobilité et qualité de vie.",
+    "the future of big cities vs mid-sized towns: housing costs, career ceiling, family life and social fabric",
+    "Do major cities like Paris or London still offer an unbeatable edge for a career, or has the equation flipped?",
+    ["cost of living", "career ceiling", "trade-off", "quality of life"],
+    ["Up to a certain point in your career ..., however ...", "Were I to relocate today, I'd prioritise ..."]
   ),
 ];
 
-/* Construit un sujet sur mesure quand l'utilisateur tape ou dicte son propre thème. */
-export function buildCustomTopic(rawText) {
-  const clean = String(rawText || "").trim().slice(0, 140);
-  if (!clean) return null;
+/* Sélectionne et trie les thématiques adaptées au niveau réel de l'utilisateur :
+   1. Les sujets de SA bande de niveau en premier (recommandés pour lui)
+   2. Puis ceux d'un cran au-dessus / en dessous s'il veut explorer. */
+export function selectTopicsForLevel(profile, today = "2026-12-10", category = "all") {
+  const ab = ensureAbility(profile || {}, today).ability;
+  const spkTheta = ab.domains.speaking.theta;
+  const measuredLevel = describeTheta(overallTheta(ab)).level;
+  const targetLevel = challengeLevel(spkTheta, null);
+  const userBand = levelBand(measuredLevel);
+  const targetBand = levelBand(targetLevel);
+
+  const bandRank = (b) => {
+    if (b === userBand) return 0;
+    if (b === targetBand) return 1;
+    return 2;
+  };
+
+  const pool = category === "all" ? CONVERSATION_TOPICS : CONVERSATION_TOPICS.filter((t) => t.category === category);
+  const sorted = [...pool].sort((a, b) => bandRank(a.band) - bandRank(b.band));
+
   return {
-    id: `custom_${clean.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24) || "topic"}`,
-    category: "custom",
-    title: clean,
-    subtitleFr: "Sujet libre choisi par toi · discussion guidée et rebonds naturels.",
-    briefEn: `an engaging, natural spoken discussion about: "${clean}". Explore concrete examples, personal experience, pros and cons, and follow-up perspectives`,
-    starterEn: "",
-    vocab: ["from my perspective", "for instance", "on the other hand", "in practice"],
-    structures: ["What I find interesting about this is ...", "It really depends on ...", "For example, in my case ..."],
+    measuredLevel,
+    targetLevel,
+    userBand,
+    bandLabel: BAND_META[userBand].label,
+    topics: sorted.map((t) => ({
+      ...t,
+      recommended: t.band === userBand || t.band === targetBand,
+    })),
   };
 }
 
-/* Calibre le module et le thème de séance pour TalkTab.startSession, adapté au niveau mesuré. */
-export function buildTopicConversationConfig(topic, profile, today = "2026-12-09") {
+export function buildCustomTopic(rawText, level = "B1") {
+  const clean = String(rawText || "").trim().slice(0, 140);
+  if (!clean) return null;
+  const band = levelBand(level);
+  return {
+    id: `custom_${clean.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24) || "topic"}`,
+    band,
+    category: "custom",
+    title: clean,
+    subtitleFr: `Discussion sur mesure adaptée à ton niveau (${level}).`,
+    briefEn: `a lively, natural spoken conversation about: "${clean}". Adapt complexity, vocabulary and follow-up questions strictly to his level`,
+    starterEn: "",
+    vocab: band === "foundation"
+      ? ["in my opinion", "for example", "usually", "important"]
+      : band === "intermediate"
+        ? ["from my point of view", "for instance", "it depends on", "compared to"]
+        : ["from my perspective", "trade-off", "on the other hand", "in practice"],
+    structures: band === "foundation"
+      ? ["I think that ...", "For example, ..."]
+      : band === "intermediate"
+        ? ["What I find interesting is ...", "It depends on ..."]
+        : ["While I see why ..., in practice ...", "The key trade-off here is ..."],
+  };
+}
+
+export function buildTopicConversationConfig(topic, profile, today = "2026-12-10", styleId = "friendly") {
   const ab = ensureAbility(profile || {}, today).ability;
   const spkTheta = ab.domains.speaking.theta;
   const measured = describeTheta(overallTheta(ab)).level;
   const targetLevel = challengeLevel(spkTheta, null);
+  const band = topic.band || levelBand(measured);
+  const bandGuide = (BAND_META[band] || BAND_META.intermediate).coachGuidanceEn;
+  const style = CONVERSATION_STYLES.find((s) => s.id === styleId) || CONVERSATION_STYLES[0];
 
   const vocabHint = (topic.vocab || []).join(", ");
   const structHint = (topic.structures || []).join(" / ");
@@ -237,20 +342,20 @@ export function buildTopicConversationConfig(topic, profile, today = "2026-12-09
   const module = {
     id: `conv_${topic.id}`,
     level: targetLevel,
-    title: `Cours conversation : ${topic.title}`,
+    title: `Discussion : ${topic.title}`,
     description: topic.subtitleFr,
-    criteria: `Échange fluide et développé au niveau ${targetLevel}, idées justifiées par des exemples concrets et connecteurs naturels.`,
+    criteria: `Échange interactif tenu au niveau ${targetLevel}, idées développées et réaction naturelle aux relances.`,
     exampleExpected: (topic.structures && topic.structures[0]) || "",
     objectivePrompt:
-      `CONVERSATION COURSE on "${topic.title}" (${topic.briefEn}). ` +
-      `Act as a sharp, warm English conversation partner and coach at CEFR ${targetLevel} (measured level: ${measured}). ` +
-      (topic.starterEn ? `Open naturally around this angle: "${topic.starterEn}". ` : "") +
-      "React genuinely to his ideas, share a brief counterpoint or angle of your own (1 sentence), then ask ONE open follow-up question that pushes him to give examples, compare, nuance or justify. " +
-      (vocabHint ? `Create natural openings where he can use expressions like: ${vocabHint}. ` : "") +
-      (structHint ? `Encourage structures like: ${structHint}. ` : ""),
+      `INTERACTIVE SPOKEN CONVERSATION on "${topic.title}" (${topic.briefEn}). ` +
+      `${style.promptEn} ` +
+      `LEVEL ADAPTATION (measured: ${measured}, target: ${targetLevel}): ${bandGuide} ` +
+      (topic.starterEn ? `Open the conversation naturally with this first question (or a very close natural variant): "${topic.starterEn}". ` : "") +
+      (vocabHint ? `Create natural moments where expressions like [${vocabHint}] fit naturally. ` : "") +
+      (structHint ? `Encourage structures like [${structHint}]. ` : ""),
     targetCategories: ["sentence_structure", "lexical_choice", "register"],
     requiredContexts: 1,
-    minWordsPerSession: 45,
+    minWordsPerSession: 40,
   };
 
   const theme = {
@@ -262,12 +367,14 @@ export function buildTopicConversationConfig(topic, profile, today = "2026-12-09
   return {
     module,
     theme,
+    style,
+    band,
     measuredLevel: measured,
     targetLevel,
     objectives: [
-      `Développer ton point de vue sur « ${topic.title} » en 2 ou 3 phrases par tour`,
-      `Appuyer tes idées avec un exemple concret ou une comparaison`,
-      `Placer au moins une expression clé : ${(topic.vocab || []).slice(0, 3).join(", ")}`,
+      `Échanger naturellement sur « ${topic.title} »`,
+      `Développer tes réponses avec tes propres exemples`,
+      `Placer si possible : ${(topic.vocab || []).slice(0, 3).join(", ")}`,
     ],
   };
 }
