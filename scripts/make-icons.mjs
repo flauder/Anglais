@@ -101,12 +101,8 @@ function renderPng(size) {
   ]);
 }
 
-[
-  [180, "apple-touch-icon.png"],
-  [192, "icon-192.png"],
-  [512, "icon-512.png"],
-].forEach(([size, filename]) => {
-  const file = path.join(OUT, filename);
+[192, 512].forEach((size) => {
+  const file = path.join(OUT, `icon-${size}.png`);
   fs.writeFileSync(file, renderPng(size));
   console.log(`icône générée : ${file}`);
 });

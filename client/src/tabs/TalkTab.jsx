@@ -32,13 +32,10 @@ import DayRecap from "./DayRecap.jsx";
 import FluencyDrill, { fluencyModule } from "./FluencyDrill.jsx";
 import { applyObservation, applyMeasure, ensureAbility, challengeLevel, describeTheta, levelIdx as abLevelIdx, overallTheta, weakestDomain, checkDue as abilityCheckDue, DOMAINS } from "../ability.js";
 import WeeklyCheck from "./WeeklyCheck.jsx";
+import SoundCheck from "./SoundCheck.jsx";
 import Shadow from "../components/Shadow.jsx";
 import { computeSpeechMetrics, METRIC_DEFS, metricStatus, averageMetric } from "../metrics.js";
 import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATTERNS, prepFrames } from "../weakness.js";
-import { computeOnboardingStatus } from "../adaptiveCourse.js";
-import TopicCatalog from "./TopicCatalog.jsx";
-import InteractiveConversation from "../components/InteractiveConversation.jsx";
-import { ApiKeyGuide, PwaInstallCard } from "../components/SetupGuides.jsx";
 
 const OPENING = "Start the conversation naturally with a brief opening and one question aligned with the session objective.";
 
@@ -87,9 +84,6 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const [prep, setPrep] = useState(null);
   const [prepLeft, setPrepLeft] = useState(60);
   const [diagStart, setDiagStart] = useState("hub");
-  const [showFreeExplore, setShowFreeExplore] = useState(false);
-  const [homeKeyInput, setHomeKeyInput] = useState("");
-  const [activeChatSession, setActiveChatSession] = useState(null); // { topic, cfg }
   const nextResolverRef = useRef(null);
 
   const runningRef = useRef(false);
@@ -108,7 +102,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   }, [selectedModuleId, state.errors, state.sessions, state.profile.level, curriculum]);
 
   const wotd = useMemo(() => getWordOfTheDay(today), [today]);
-  const live = phase !== "idle" || Boolean(activeChatSession);
+  const live = phase !== "idle";
   const hasBaseline = Boolean(state.profile.baseline);
 
   useEffect(
@@ -164,22 +158,14 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     if (l.type === "mission") {
       const unit = UNITS.find((u) => u.id === l.unitId);
       if (unit) prepareMission(unit);
-    } else if (l.type === "topic_session" && l.topic && l.cfg) {
-      if (requireKey()) {
-        setErrMsg("");
-        setDebrief(null);
-        setView("home");
-        setLive(true);
-        setActiveChatSession({ topic: l.topic, cfg: l.cfg });
-      }
     } else if (l.type === "free") startSession();
     else if (l.type === "story") startStory();
     else if (l.type === "drills") startStory("drills");
     else if (l.type === "listen") setView("listen");
     else if (l.type === "recap") setView("recap");
     else if (l.type === "fluency") setView("fluency");
-    else if (l.type === "topics") setView("topics");
     else if (l.type === "check") setView("check");
+    else if (l.type === "sound") setView("sound");
     else if (l.type === "diag") {
       setDiagStart("hub");
       setView("diag");
@@ -680,27 +666,6 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   const remaining = Math.max(0, goal - todayMin);
 
   /* ------------------------------ Rendu ---------------------------- */
-  if (activeChatSession && phase !== "analyzing") {
-    return (
-      <InteractiveConversation
-        key={activeChatSession.topic.id}
-        topic={activeChatSession.topic}
-        cfg={activeChatSession.cfg}
-        state={state}
-        today={today}
-        onCancel={() => {
-          setActiveChatSession(null);
-          setLive(false);
-          goTab("discuss");
-        }}
-        onFinishReport={(payload) => {
-          setActiveChatSession(null);
-          finishSession(payload);
-        }}
-      />
-    );
-  }
-
   if (live) {
     const isTest = kind === "test";
     const analyzing = phase === "analyzing";
@@ -817,7 +782,6 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
   if (debrief && debrief.kind === "session") {
     const a = debrief.analysis;
     const errors = a.errors || [];
-    const strengths = (a.strengths || []).filter((s) => typeof s === "string" && s.trim()).slice(0, 3);
     const pri = (a.priorities || []).slice(0, 3);
     const st = debrief.structure || { verdictFr: "", examples: [] };
     const bv = a.betterVersion && a.betterVersion.better ? a.betterVersion : null;
@@ -826,13 +790,13 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     return (
       <div className="ag-debrief">
         <div className="ag-row between" style={{ marginTop: 14 }}>
-          <span className="ag-kicker gold">Compte rendu de ta discussion</span>
+          <span className="ag-kicker">Analyse de ta prise de parole</span>
           <span className="ag-note">
-            {debrief.wordCount} mots · {fmtSpoken(debrief.spokenMs)} · niveau observé {a.level}
+            {debrief.wordCount} mots · {fmtSpoken(debrief.spokenMs)} · niveau indicatif {a.level}
           </span>
         </div>
         <h1 className="ag-title" style={{ marginTop: 10 }}>
-          {debrief.translation ? "Traduction" : "Bilan oral"} : <em>{a.objectiveAchieved ? "très solide." : "à consolider."}</em>
+          {debrief.translation ? "Traduction" : "Objectif"} <em>{a.objectiveAchieved ? "atteint." : "pas encore atteint."}</em>
         </h1>
         <p className="ag-sub">{a.objectiveFeedbackFr}</p>
         {(() => {
@@ -855,39 +819,9 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           );
         })()}
 
-        {/* Synthèse côte à côte : Ce que tu fais bien / Ce qui n'allait pas */}
-        <div className="ag-grid2" style={{ marginTop: 18 }}>
-          <div className="ag-box">
-            <div className="ag-box-title ok">Ce que tu as bien fait</div>
-            {strengths.length ? (
-              <ul className="ag-list">
-                {strengths.map((s, idx) => (
-                  <li key={idx} style={{ marginBottom: 6 }}>{s}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="ag-note">Tu as tenu l'échange en anglais jusqu'au bout ({debrief.wordCount} mots).</p>
-            )}
-          </div>
-          <div className="ag-box">
-            <div className="ag-box-title warn">Ce qu'il faut corriger</div>
-            {pri.length ? (
-              <ul className="ag-list">
-                {pri.map((p, idx) => (
-                  <li key={idx} style={{ marginBottom: 6 }}>
-                    <b>{p.titleFr}</b> — {p.whyFr}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="ag-note">Aucune erreur bloquante détectée sur cet échange.</p>
-            )}
-          </div>
-        </div>
-
         {pri.length ? (
           <section className="ag-sec">
-            <h2>Comment progresser dès la prochaine discussion</h2>
+            <h2>Tes trois priorités</h2>
             {pri.map((p, k) => (
               <div className="ag-pri" key={k}>
                 <span className="n">{k + 1}</span>
@@ -993,19 +927,16 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             </p>
           ) : null}
           <div className="ag-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-            <button className="ag-btn" onClick={() => { setDebrief(null); goTab("discuss"); }}>
-              Choisir un autre sujet de discussion
-            </button>
             {weakNext.top.length ? (
-              <button className="ag-btn ghost" onClick={() => { setDebrief(null); startStory("drills"); }}>
-                Travailler mes faiblesses (6 phrases ciblées)
+              <button className="ag-btn" onClick={() => { setDebrief(null); startStory("drills"); }}>
+                Atelier sur mesure : 6 phrases sur tes faiblesses
               </button>
             ) : null}
-            <button className="ag-btn ghost" onClick={() => { setDebrief(null); goTab("path"); }}>
-              Ouvrir mes cours
+            <button className="ag-btn ghost" onClick={() => goTab("review")}>
+              Réviser mes cartes
             </button>
             <button className="ag-btn ghost" onClick={() => setDebrief(null)}>
-              Retour à Aujourd'hui
+              Retour à l'accueil
             </button>
           </div>
         </section>
@@ -1066,6 +997,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
     );
   }
 
+  if (view === "sound") {
+    return <SoundCheck state={state} persist={persist} today={today} onClose={() => setView("home")} />;
+  }
+
   if (view === "check") {
     return <WeeklyCheck state={state} persist={persist} today={today} onClose={() => setView("home")} />;
   }
@@ -1100,25 +1035,6 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             vocab: [],
             mode: "fluency",
           });
-        }}
-      />
-    );
-  }
-
-  if (view === "topics") {
-    return (
-      <TopicCatalog
-        state={state}
-        today={today}
-        onClose={() => setView("home")}
-        onStartTopic={(topic, cfg) => {
-          if (requireKey()) {
-            setErrMsg("");
-            setDebrief(null);
-            setView("home");
-            setLive(true);
-            setActiveChatSession({ topic, cfg });
-          }
         }}
       />
     );
@@ -1288,6 +1204,14 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
             : "Objectif du jour atteint. Tout ce que tu fais en plus compte."}
       </p>
 
+      {!state.settings.soundCheck || (state.settings.soundCheck && !(state.settings.soundCheck.speaker && state.settings.soundCheck.mic && state.settings.soundCheck.afterMic)) ? (
+        <button className="ag-reco" style={{ marginTop: 14 }} onClick={() => setView("sound")}>
+          <span className="k">Son et micro</span>
+          <span className="t">{state.settings.soundCheck ? "Un réglage restait à faire : refais le test" : "Avant de parler : teste le son et ta voix"}</span>
+          <span className="m">1 min</span>
+        </button>
+      ) : null}
+
       {state.pendingAnalysis ? (
         <div className="ag-card ag-hero">
           <div className="ag-kicker gold">Analyse en attente</div>
@@ -1305,88 +1229,26 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         </div>
       ) : null}
 
-      <div style={{ marginTop: 12 }}>
-        <PwaInstallCard />
-      </div>
-
-      {!rigorous ? (() => {
-        const ob = computeOnboardingStatus(state, today);
-        return (
-          <div className="ag-card ag-hero">
-            <div className="ag-row between">
-              <span className="ag-kicker gold">
-                {ob.doneParts > 0 ? `Bilan en cours · ${ob.doneParts} / 4 parties` : "Point de départ obligatoire pour personnaliser tes cours"}
-              </span>
-              <span className="ag-pill">~{ob.remainingMin} min</span>
-            </div>
-            <div className="ag-title" style={{ fontSize: 28, marginTop: 6 }}>
-              Passe ton test pour <em>calibrer tes cours.</em>
-            </div>
-            <p className="ag-note ink" style={{ marginTop: 8 }}>
-              Tes cours interactifs, ton écoute et ton plan quotidien s'adaptent directement aux résultats de ce bilan (grammaire, vocabulaire, écoute, oral). Tu peux le faire en une fois ou étape par étape.
-            </p>
-
-            <div className="ag-onboard-parts" style={{ marginTop: 12 }}>
-              {ob.parts.map((pt, idx) => (
-                <div key={pt.id} className={`ag-onboard-part${pt.done ? " done" : ob.nextPart && ob.nextPart.id === pt.id ? " cur" : ""}`}>
-                  <span className="mk">{pt.done ? "✓" : idx + 1}</span>
-                  <span className="lb">{pt.label}</span>
-                  <span className="mn">{pt.done ? "fait" : `${pt.minutes} min`}</span>
-                </div>
-              ))}
-            </div>
-
-            {!ob.hasApiKey ? (
-              <div className="ag-obj" style={{ marginTop: 12, marginBottom: 0 }}>
-                <div className="ag-kicker gold">Étape préalable : intégrer ta clé API Gemini</div>
-                <div className="ag-row" style={{ marginTop: 8 }}>
-                  <input
-                    type="password"
-                    className="ag-input"
-                    style={{ flex: 1, minWidth: 170, padding: "10px 12px" }}
-                    value={homeKeyInput}
-                    placeholder="Colle ici ta clé AIza..."
-                    onChange={(e) => setHomeKeyInput(e.target.value)}
-                  />
-                  <button
-                    className="ag-btn sm"
-                    disabled={!homeKeyInput.trim()}
-                    onClick={() => {
-                      const k = homeKeyInput.trim();
-                      if (!k) return;
-                      persist((prev) => ({ ...prev, settings: { ...prev.settings, apiKey: k } }));
-                      setHomeKeyInput("");
-                    }}
-                  >
-                    Enregistrer
-                  </button>
-                </div>
-                <ApiKeyGuide compact />
-              </div>
-            ) : null}
-
-            <div className="ag-row" style={{ marginTop: 14 }}>
-              <button className="ag-btn wide" onClick={() => { setDiagStart("hub"); setView("diag"); }}>
-                {ob.doneParts > 0 && ob.nextPart
-                  ? `Continuer mon bilan : ${ob.nextPart.label} (${ob.nextPart.minutes} min)`
-                  : "Démarrer mon bilan de niveau (partie 1 · 4 min)"}
-              </button>
-            </div>
+      {!rigorous ? (
+        <div className="ag-card ag-hero">
+          <div className="ag-kicker gold">Étape 1</div>
+          <div className="ag-title" style={{ fontSize: 28, marginTop: 6 }}>
+            Mesurer ton niveau <em>pour de vrai.</em>
           </div>
-        );
-      })() : null}
-
-      {!rigorous && !showFreeExplore ? (
-        <button className="ag-linkbtn" style={{ marginTop: 4 }} onClick={() => setShowFreeExplore(true)}>
-          Explorer l'application librement avant de finir le test
-        </button>
+          <p className="ag-note ink" style={{ marginTop: 8 }}>
+            Quatre parties, 18 minutes, en une ou plusieurs fois : grammaire, vocabulaire, écoute et oral. Les questions s'adaptent à toi.
+          </p>
+          <div className="ag-row" style={{ marginTop: 12 }}>
+            <button className="ag-btn" onClick={() => { setDiagStart("hub"); setView("diag"); }}>
+              Commencer le bilan
+            </button>
+          </div>
+        </div>
       ) : null}
 
-      {(rigorous || showFreeExplore) ? (
-      <>
       <div className="ag-card ag-plan">
         <div className="ag-row between" style={{ alignItems: "baseline" }}>
-          <span className="ag-kicker">{rigorous ? `Ton plan du jour · Niveau ${overall.level}` : "Aperçu du plan (non calibré)"}</span>
+          <span className="ag-kicker">Ton plan du jour</span>
           <span className="ag-note">
             {plan.doneCount} sur {plan.total} · {plan.steps.filter((x) => !x.optional).reduce((a, x) => a + x.minutes, 0)} min
           </span>
@@ -1433,10 +1295,6 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
 
       <div className="ag-card ag-menu">
         <span className="ag-kicker">S'entraîner</span>
-        <button onClick={() => setView("topics")}>
-          <b>Cours en conversation orale</b>
-          <i>Travail, IA, voyages, société ou ton propre sujet : prépare les mots clés puis discute à voix haute</i>
-        </button>
         <button onClick={() => setView("roles")}>
           <b>Jeux de rôle</b>
           <i>Entretien, réunion, négociation : trois objectifs à atteindre</i>
@@ -1528,8 +1386,6 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
           </div>
         </div>
       </details>
-      </>
-      ) : null}
     </div>
   );
 }

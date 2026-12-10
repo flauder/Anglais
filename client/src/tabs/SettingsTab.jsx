@@ -1,9 +1,8 @@
 import React, { useRef, useState, useEffect } from "react";
 import { COACH_PERSONAS, DEFAULT_SETTINGS, SCHEMA_VERSION, buildInitialState, migrateState, toLocalISO, validateImportedState } from "../pedagogy.js";
 import { MODELS, callGemini } from "../gemini.js";
-import { listEnglishVoices, canSpeak, getSR, speak, unlockAudio, isIOS } from "../speech.js";
+import { listEnglishVoices, canSpeak, getSR } from "../speech.js";
 import { GOALS, INTERESTS } from "../scenarios.js";
-import { ApiKeyGuide, PwaInstallCard } from "../components/SetupGuides.jsx";
 
 function reminderDates(time) {
   const [h, m] = String(time || "08:30").split(":").map((x) => parseInt(x, 10) || 0);
@@ -39,22 +38,15 @@ function downloadIcs(time) {
     "BEGIN:VALARM", "TRIGGER:PT0M", "ACTION:DISPLAY", "DESCRIPTION:Anglais", "END:VALARM",
     "END:VEVENT", "END:VCALENDAR",
   ].join("\r\n");
-  if (isIOS()) {
-    // Sur iOS Safari / PWA, data:text/calendar ouvre directement l'ajout natif au Calendrier Apple sans erreur 404 blob:
-    window.location.href = `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`;
-    return;
-  }
-  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const blob = new Blob([ics], { type: "text/calendar" });
   const a2 = document.createElement("a");
   a2.href = URL.createObjectURL(blob);
   a2.download = "rappel-anglais.ics";
-  document.body.appendChild(a2);
   a2.click();
-  document.body.removeChild(a2);
-  setTimeout(() => URL.revokeObjectURL(a2.href), 5000);
+  setTimeout(() => URL.revokeObjectURL(a2.href), 2000);
 }
 
-export default function SettingsTab({ state, persist, today }) {
+export default function SettingsTab({ state, persist, today, onSoundCheck }) {
   const [voices, setVoices] = useState(() => listEnglishVoices());
   const [testing, setTesting] = useState(false);
   const [msg, setMsg] = useState({ kind: "", text: "" });
@@ -91,32 +83,15 @@ export default function SettingsTab({ state, persist, today }) {
     }
   }
 
-  async function exportJSON() {
+  function exportJSON() {
     const safe = { ...state, schema_version: SCHEMA_VERSION, settings: { ...state.settings, apiKey: "" }, exported_at: new Date().toISOString() };
-    const filename = `anglais-sauvegarde-${toLocalISO()}.json`;
-    const jsonStr = JSON.stringify(safe, null, 2);
-    if (isIOS() && typeof navigator !== "undefined" && navigator.share) {
-      try {
-        const file = new File([jsonStr], filename, { type: "application/json" });
-        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: "Sauvegarde anglais" });
-          set({ lastExportAt: toLocalISO() });
-          setMsg({ kind: "ok", text: "Sauvegarde enregistrée (sans ta clé API)." });
-          return;
-        }
-      } catch (e) {
-        if (e && e.name === "AbortError") return;
-      }
-    }
-    const blob = new Blob([jsonStr], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
+    a.download = `anglais-sauvegarde-${toLocalISO()}.json`;
     a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     set({ lastExportAt: toLocalISO() });
     setMsg({ kind: "ok", text: "Sauvegarde exportée (sans ta clé API)." });
   }
@@ -169,36 +144,15 @@ export default function SettingsTab({ state, persist, today }) {
     setMsg({ kind: "ok", text: "Progression réinitialisée. Ta clé API est conservée." });
   }
 
-  const [showKey, setShowKey] = useState(false);
-
   return (
     <>
       {msg.text ? <div className={msg.kind === "err" ? "ag-alert" : "ag-ok"}>{msg.text}</div> : null}
 
-      <PwaInstallCard alwaysShow />
-
       <div className="ag-card">
-        <div className="ag-row between">
-          <h2 className="ag-h" style={{ marginBottom: 0 }}>Connexion Gemini</h2>
-          <span className="ag-pill">{s.apiKey ? "Clé enregistrée" : "Clé manquante"}</span>
-        </div>
-        <label className="ag-field" style={{ marginTop: 12 }}>
+        <h2 className="ag-h">Connexion Gemini</h2>
+        <label className="ag-field">
           <span>Clé API Gemini</span>
-          <div className="ag-row">
-            <input
-              type={showKey ? "text" : "password"}
-              style={{ flex: 1, minWidth: 170 }}
-              autoComplete="off"
-              value={s.apiKey}
-              placeholder="Colle ici ta clé AIza..."
-              onChange={(e) => set({ apiKey: e.target.value.trim() })}
-            />
-            {s.apiKey ? (
-              <button type="button" className="ag-btn ghost sm" onClick={() => setShowKey((v) => !v)}>
-                {showKey ? "Masquer" : "Voir"}
-              </button>
-            ) : null}
-          </div>
+          <input type="password" autoComplete="off" value={s.apiKey} placeholder="AIza..." onChange={(e) => set({ apiKey: e.target.value.trim() })} />
         </label>
         <label className="ag-field">
           <span>Modèle</span>
@@ -211,24 +165,27 @@ export default function SettingsTab({ state, persist, today }) {
           </select>
         </label>
         <div className="ag-row">
-          <button className="ag-btn" disabled={testing || !s.apiKey} onClick={testKey}>
-            {testing ? "Vérification..." : "Vérifier ma clé"}
+          <button className="ag-btn ghost" disabled={testing || !s.apiKey} onClick={testKey}>
+            {testing ? "Test en cours..." : "Tester la clé"}
           </button>
-          <a
-            className="ag-btn ghost"
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Créer une clé gratuite
-          </a>
         </div>
-
-        <ApiKeyGuide />
-
         <p className="ag-note" style={{ marginTop: 10 }}>
-          Sécurité : ta clé reste stockée uniquement dans la mémoire locale de cet appareil et n'est jamais envoyée ailleurs qu'à Google Gemini.
+          La clé reste dans ce navigateur et n'est jamais incluse dans les exports. Crée-la sur aistudio.google.com et, dans Google Cloud, restreins-la au domaine de ton application (référent HTTP) pour qu'elle ne serve nulle part ailleurs.
         </p>
+      </div>
+
+      <div className="ag-card">
+        <h2 className="ag-h">Son et micro</h2>
+        <p className="ag-note">
+          {s.soundCheck
+            ? `Dernier test le ${s.soundCheck.date} : voix ${s.soundCheck.speaker ? "OK" : "à régler"}, micro ${s.soundCheck.mic ? "OK" : "à régler"}, son après le micro ${s.soundCheck.afterMic ? "OK" : "à régler"}.`
+            : "Vérifie que tu entends le coach, que ta voix est bien comprise et que le son ne baisse pas après le micro (défaut fréquent sur iPhone)."}
+        </p>
+        <div className="ag-row" style={{ marginTop: 10 }}>
+          <button className="ag-btn" onClick={onSoundCheck}>
+            Tester le son et le micro
+          </button>
+        </div>
       </div>
 
       <div className="ag-card">
@@ -338,33 +295,8 @@ export default function SettingsTab({ state, persist, today }) {
       </div>
 
       <div className="ag-card">
-        <h2 className="ag-h">Voix et son</h2>
-        {isIOS() ? (
-          <div className="ag-obj" style={{ marginBottom: 12 }}>
-            <div className="ag-kicker gold">Son sur iPhone / iPad</div>
-            <p className="ag-note ink" style={{ marginTop: 4 }}>
-              Si le son paraît faible ou muet sur Apple : monte le volume <b>pendant</b> qu'une phrase est lue et désactive le mode Silencieux si nécessaire. Pour une voix ultra-naturelle : Réglages iPhone → Accessibilité → Contenu énoncé → Voix → Anglais → télécharge <b>Samantha (Améliorée)</b> ou <b>Daniel (Améliorée)</b>.
-            </p>
-          </div>
-        ) : !getSR() ? (
-          <p className="ag-note" style={{ marginBottom: 10 }}>La reconnaissance vocale directe n'est pas disponible dans ce navigateur : le micro passe par la transcription Gemini.</p>
-        ) : null}
-        <div className="ag-row" style={{ marginBottom: 14 }}>
-          <button
-            type="button"
-            className="ag-btn"
-            onClick={() => {
-              unlockAudio();
-              setVoices(listEnglishVoices());
-              speak("Hello! Sound is active and working clearly on your device.", {
-                voiceURI: s.voiceURI,
-                rate: s.speechRate || 0.95,
-              });
-            }}
-          >
-            Tester et activer le son
-          </button>
-        </div>
+        <h2 className="ag-h">Voix et reconnaissance</h2>
+        {!getSR() && <p className="ag-note" style={{ marginBottom: 10 }}>La reconnaissance vocale n'est pas disponible dans ce navigateur. Utilise Chrome.</p>}
         <label className="ag-field">
           <span>Accent reconnu</span>
           <select value={s.recognitionLang} onChange={(e) => set({ recognitionLang: e.target.value })}>
@@ -375,7 +307,7 @@ export default function SettingsTab({ state, persist, today }) {
         <label className="ag-field">
           <span>Voix du coach</span>
           <select value={s.voiceURI} onChange={(e) => set({ voiceURI: e.target.value })}>
-            <option value="">Automatique (meilleure voix détectée)</option>
+            <option value="">Automatique</option>
             {voices.map((v) => (
               <option key={v.voiceURI} value={v.voiceURI}>
                 {v.name} ({v.lang})

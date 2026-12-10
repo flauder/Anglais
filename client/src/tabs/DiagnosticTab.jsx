@@ -8,7 +8,6 @@ import SkillRadar from "../components/SkillRadar.jsx";
 import Trajectory from "../components/Trajectory.jsx";
 import { practicePace } from "../trajectory.js";
 import { applyMeasure } from "../ability.js";
-import { ApiKeyGuide } from "../components/SetupGuides.jsx";
 
 export const TOPIC_LABELS = {
   tense: "Temps verbaux",
@@ -128,12 +127,12 @@ function SectionRun({ section, settings, onFinish, onAbort }) {
   );
 }
 
-function SectionResult({ section, log, summary, nextLabel, onDone }) {
+function SectionResult({ section, log, summary, onDone }) {
   const misses = log.filter((r) => !r.correct);
   return (
     <div>
       <div className="ag-kicker" style={{ marginTop: 18 }}>
-        {section.label} · terminé
+        {section.label}
       </div>
       <div className="ag-big" style={{ marginTop: 6 }}>
         {summary.level}
@@ -160,8 +159,8 @@ function SectionResult({ section, log, summary, nextLabel, onDone }) {
         <p className="ag-p">Aucune erreur sur cette partie.</p>
       )}
       <div className="ag-row" style={{ marginTop: 16 }}>
-        <button className="ag-btn wide" onClick={onDone}>
-          {nextLabel || "Continuer"}
+        <button className="ag-btn" onClick={onDone}>
+          Continuer
         </button>
       </div>
     </div>
@@ -244,31 +243,11 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
   const [mode, setMode] = useState(startMode);
   const [running, setRunning] = useState(null);
   const [done, setDone] = useState(null);
-  const [keyInput, setKeyInput] = useState("");
 
   const status = useMemo(() => draftStatus(state.profile, today), [state.profile, today]);
   const history = (state.profile.diag && state.profile.diag.history) || [];
   const last = history[history.length - 1] || null;
   const firstTime = !state.profile.baseline || !state.profile.baseline.rigorous;
-  const hasApiKey = Boolean(String((state.settings && state.settings.apiKey) || "").trim());
-
-  const parts = [
-    ...SECTIONS.map((s) => ({ id: s.id, title: s.label, hint: s.hint, minutes: s.minutes })),
-    { id: "speaking", title: "Oral", hint: "Cinq tâches parlées, analysées par Gemini", minutes: 6 },
-  ];
-  const nextPart = parts.find((p) => !status.have.includes(p.id)) || null;
-
-  function launchPart(id) {
-    if (id === "speaking") onSpeak();
-    else setRunning(SECTIONS.find((s) => s.id === id));
-  }
-
-  function saveInlineKey() {
-    const k = keyInput.trim();
-    if (!k) return;
-    persist((prev) => ({ ...prev, settings: { ...prev.settings, apiKey: k } }));
-    setKeyInput("");
-  }
 
   function finishSection(section, log) {
     const summary = summarizeSection(log);
@@ -291,24 +270,15 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
     return <SectionRun section={running} settings={state.settings} onFinish={(log) => finishSection(running, log)} onAbort={() => setRunning(null)} />;
   }
   if (done) {
-    const justFinished = state.profile.diag.history.length > 0 && !state.profile.diag.draft;
-    const nextAfter = justFinished ? null : parts.find((p) => !status.have.includes(p.id));
-    const nextLbl = justFinished
-      ? "Voir mon niveau et mon parcours personnalisé"
-      : nextAfter
-        ? `Continuer : Partie ${parts.indexOf(nextAfter) + 1} · ${nextAfter.title} (${nextAfter.minutes} min)`
-        : "Retour au bilan";
     return (
       <SectionResult
         section={done.section}
         log={done.log}
         summary={done.summary}
-        nextLabel={nextLbl}
         onDone={() => {
           setDone(null);
-          if (justFinished) setMode("result");
-          else if (nextAfter && (nextAfter.id !== "speaking" || hasApiKey)) launchPart(nextAfter.id);
-          else setMode("hub");
+          const justFinished = state.profile.diag.history.length > 0 && !state.profile.diag.draft;
+          setMode(justFinished ? "result" : "hub");
         }}
       />
     );
@@ -317,63 +287,28 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
     return <Result result={last} onClose={onClose} goTab={goTab} state={state} today={today} />;
   }
 
-  const doneCount = status.have.length;
-
+  const parts = [
+    ...SECTIONS.map((s) => ({ id: s.id, title: s.label, hint: s.hint, minutes: s.minutes })),
+    { id: "speaking", title: "Oral", hint: "Cinq tâches parlées, analysées par Gemini", minutes: 6 },
+  ];
   return (
     <div>
       <div className="ag-row between" style={{ marginTop: 14 }}>
         <button className="ag-linkbtn" style={{ width: "auto", padding: 0 }} onClick={onClose}>
           Retour
         </button>
-        <span className="ag-kicker">Bilan de niveau · {doneCount} / 4</span>
+        <span className="ag-kicker">Bilan de niveau</span>
       </div>
       <h1 className="ag-title" style={{ marginTop: 18 }}>
         Mesurer ton niveau <em>pour de vrai.</em>
       </h1>
       <p className="ag-sub">
-        Quatre étapes courtes pour calibrer précisément tes cours, débloquer les unités déjà acquises et cibler ce qui te bloque. Ta progression est sauvegardée après chaque partie.
+        Quatre parties, environ 18 minutes au total, à faire d'un coup ou sur sept jours. Les trois premières sont des questions objectives qui s'adaptent à tes réponses ; l'oral est analysé sur ce que tu dis vraiment.
       </p>
-
-      <div className="ag-bar gold" style={{ marginTop: 12 }}>
-        <i style={{ width: `${(doneCount / 4) * 100}%` }} />
-      </div>
-
-      {!hasApiKey ? (
-        <div className="ag-card ag-hero" style={{ marginTop: 14 }}>
-          <div className="ag-kicker gold">Clé Gemini requise pour l'oral et les cours adaptatifs</div>
-          <p className="ag-note ink" style={{ marginTop: 4 }}>
-            Les 3 premières parties fonctionnent tout de suite. Colle ta clé API Gemini ici pour débloquer la partie 4 (Oral) et les cours sur mesure (stockée uniquement sur cet appareil).
-          </p>
-          <div className="ag-row" style={{ marginTop: 10 }}>
-            <input
-              type="password"
-              className="ag-input"
-              style={{ flex: 1, minWidth: 180, padding: "10px 12px" }}
-              value={keyInput}
-              placeholder="Colle ta clé AIza..."
-              onChange={(e) => setKeyInput(e.target.value)}
-            />
-            <button className="ag-btn sm" disabled={!keyInput.trim()} onClick={saveInlineKey}>
-              Enregistrer
-            </button>
-          </div>
-          <ApiKeyGuide compact />
-        </div>
-      ) : null}
-
-      {nextPart && (nextPart.id !== "speaking" || hasApiKey) ? (
-        <button className="ag-btn wide" style={{ marginTop: 14 }} onClick={() => launchPart(nextPart.id)}>
-          {doneCount === 0
-            ? `Démarrer par la partie 1 : ${nextPart.title} (${nextPart.minutes} min)`
-            : `Continuer : Partie ${parts.indexOf(nextPart) + 1} · ${nextPart.title} (${nextPart.minutes} min)`}
-        </button>
-      ) : null}
-
       {parts.map((p, i) => {
         const finished = status.have.includes(p.id);
-        const isNext = nextPart && nextPart.id === p.id;
         return (
-          <div className={`ag-card ag-diag-part${isNext ? " ag-hero" : ""}`} key={p.id}>
+          <div className="ag-card ag-diag-part" key={p.id}>
             <div className="ag-row between">
               <div>
                 <div className="ag-kicker">
@@ -384,15 +319,17 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
                 </div>
                 <p className="ag-note" style={{ margin: "2px 0 0" }}>{p.hint}</p>
               </div>
-              {finished ? <span className="ag-pill">faite</span> : isNext ? <span className="ag-pill">à suivre</span> : null}
+              {finished ? <span className="ag-pill">faite</span> : null}
             </div>
             <div className="ag-row" style={{ marginTop: 10 }}>
               <button
                 className={finished ? "ag-btn ghost sm" : "ag-btn sm"}
-                disabled={p.id === "speaking" && !hasApiKey}
-                onClick={() => launchPart(p.id)}
+                onClick={() => {
+                  if (p.id === "speaking") onSpeak();
+                  else setRunning(SECTIONS.find((s) => s.id === p.id));
+                }}
               >
-                {finished ? "Refaire" : p.id === "speaking" && !hasApiKey ? "Ajoute ta clé Gemini ci-dessus" : "Commencer"}
+                {finished ? "Refaire" : "Commencer"}
               </button>
             </div>
           </div>
@@ -407,7 +344,7 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
       ) : null}
       <p className="ag-note" style={{ marginTop: 14 }}>
         {firstTime
-          ? "Dès les 4 parties terminées, tes cours et ton plan quotidien s'ajustent automatiquement à ton niveau réel."
+          ? "Ce premier bilan devient ton point de départ : le radar de progression se compare toujours à lui."
           : "Un nouveau bilan s'ajoute à ton historique et mesure ton évolution depuis ton point de départ."}
       </p>
     </div>

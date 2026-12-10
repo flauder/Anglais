@@ -1,7 +1,7 @@
 import { mergeSpeech } from "./pedagogy.js";
 
 /* ------------------------------------------------------------------ */
-/* Synthèse vocale (le coach parle) — optimisée Apple iOS & Android    */
+/* Synthèse vocale (le coach parle)                                    */
 /* ------------------------------------------------------------------ */
 
 export const getSR = () =>
@@ -10,133 +10,39 @@ export const getSR = () =>
 export const canSpeak = () =>
   typeof window !== "undefined" && "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance !== "undefined";
 
-const AC = () => (typeof window !== "undefined" ? window.AudioContext || window.webkitAudioContext || null : null);
-
-export const isIOS = () =>
-  typeof navigator !== "undefined" &&
-  (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
-
-export const canRecord = () =>
-  typeof navigator !== "undefined" && Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && AC());
-
-/* À privilégier quand la reconnaissance native est absente ou peu fiable (iOS PWA / Safari). */
-export const needsRecorder = () => canRecord() && (isIOS() || !getSR());
-
-let sharedCtx = null;
-let ttsUnlocked = false;
-/* Référence globale indispensable sur iOS Safari : sans elle, WebKit détruit
-   l'objet SpeechSynthesisUtterance pendant la lecture (coupure au bout de 2 s). */
-let activeUtterance = null;
-let cachedVoices = [];
-
-function refreshVoices() {
-  if (!canSpeak()) return [];
-  const list = window.speechSynthesis.getVoices() || [];
-  if (list.length) cachedVoices = list;
-  return cachedVoices;
-}
-
-if (typeof window !== "undefined" && canSpeak()) {
-  refreshVoices();
-  try {
-    window.speechSynthesis.addEventListener("voiceschanged", refreshVoices);
-  } catch {
-    /* certains WebKit anciens n'ont pas addEventListener sur speechSynthesis */
-  }
-}
-
-/* Force iOS à sortir du canal « Sonnerie » (coupé par le bouton silencieux) pour
-   basculer sur le canal « Média / Lecture » et déverrouille speechSynthesis au 1er toucher. */
-export function unlockAudio() {
-  try {
-    if (typeof navigator !== "undefined" && navigator.audioSession && navigator.audioSession.type !== "play-and-record") {
-      try {
-        navigator.audioSession.type = "playback";
-      } catch {
-        /* non pris en charge */
-      }
+function waitForVoices(synth, timeoutMs = 700) {
+  return new Promise((resolve) => {
+    const initial = synth.getVoices() || [];
+    if (initial.length > 0) return resolve(initial);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve(synth.getVoices() || []);
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      synth.addEventListener(
+        "voiceschanged",
+        () => {
+          clearTimeout(timer);
+          finish();
+        },
+        { once: true }
+      );
+    } catch {
+      clearTimeout(timer);
+      finish();
     }
-    const Ctor = AC();
-    if (Ctor) {
-      if (!sharedCtx || sharedCtx.state === "closed") sharedCtx = new Ctor();
-      if (sharedCtx.state === "suspended") sharedCtx.resume();
-      const buf = sharedCtx.createBuffer(1, 1, 22050);
-      const src = sharedCtx.createBufferSource();
-      src.buffer = buf;
-      src.connect(sharedCtx.destination);
-      src.start(0);
-    }
-    if (!ttsUnlocked && canSpeak()) {
-      ttsUnlocked = true;
-      const synth = window.speechSynthesis;
-      if (synth.paused) synth.resume();
-      const warm = new window.SpeechSynthesisUtterance(" ");
-      warm.volume = 0.01;
-      warm.rate = 2;
-      warm.lang = "en-US";
-      synth.speak(warm);
-    }
-  } catch {
-    /* sans effet */
-  }
-}
-
-/* Auto-déverrouillage au tout premier toucher sur l'écran (iPhone / iPad). */
-if (typeof window !== "undefined") {
-  const onceUnlock = () => {
-    unlockAudio();
-    refreshVoices();
-    window.removeEventListener("touchstart", onceUnlock, true);
-    window.removeEventListener("pointerdown", onceUnlock, true);
-    window.removeEventListener("click", onceUnlock, true);
-  };
-  window.addEventListener("touchstart", onceUnlock, true);
-  window.addEventListener("pointerdown", onceUnlock, true);
-  window.addEventListener("click", onceUnlock, true);
-}
-
-/* Choisit une voix naturelle de haute qualité (évite les voix robotiques d'iOS comme Albert, Bad News, Fred). */
-const PREFERRED_EN_NAMES = ["Samantha", "Daniel", "Karen", "Moira", "Arthur", "Martha", "Serena", "Aaron", "Nicky", "Google UK English", "Google US English"];
-const PREFERRED_FR_NAMES = ["Thomas", "Amelie", "Amélie", "Audrey", "Aurelie", "Aurélie", "Marie", "Google français"];
-const NOVELTY_RE = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Fred|Good News|Hysterical|Jester|Junior|Organ|Princess|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox/i;
-
-function pickBestVoice(voices, { fr = false, voiceURI = "" } = {}) {
-  if (!voices || !voices.length) return null;
-  if (!fr && voiceURI) {
-    const exact = voices.find((v) => v.voiceURI === voiceURI);
-    if (exact) return exact;
-  }
-  const pool = voices.filter((v) => (fr ? /^fr/i.test(v.lang) : /^en/i.test(v.lang)) && !NOVELTY_RE.test(v.name));
-  if (!pool.length) return voices.find((v) => (fr ? /^fr/i.test(v.lang) : /^en/i.test(v.lang))) || null;
-
-  // Priorité 1 : voix Enhanced / Premium d'Apple ou Natural
-  const enhanced = pool.find((v) => /Enhanced|Premium|Natural/i.test(v.name));
-  if (enhanced) return enhanced;
-
-  // Priorité 2 : voix Apple/Google reconnues pour leur clarté
-  const prefs = fr ? PREFERRED_FR_NAMES : PREFERRED_EN_NAMES;
-  for (const name of prefs) {
-    const hit = pool.find((v) => v.name && v.name.toLowerCase().includes(name.toLowerCase()));
-    if (hit) return hit;
-  }
-
-  // Priorité 3 : en-GB / en-US localService
-  if (!fr) {
-    return (
-      pool.find((v) => /en[-_](GB|US)/i.test(v.lang) && v.localService) ||
-      pool.find((v) => /en[-_](GB|US)/i.test(v.lang)) ||
-      pool[0]
-    );
-  }
-  return pool.find((v) => /fr[-_]FR/i.test(v.lang)) || pool[0];
+  });
 }
 
 export function listEnglishVoices() {
-  return refreshVoices().filter((v) => /^en/i.test(v.lang) && !NOVELTY_RE.test(v.name));
+  if (!canSpeak()) return [];
+  return (window.speechSynthesis.getVoices() || []).filter((v) => /^en/i.test(v.lang));
 }
 
 export function cancelSpeech() {
-  activeUtterance = null;
   try {
     if (canSpeak()) window.speechSynthesis.cancel();
   } catch {
@@ -144,97 +50,84 @@ export function cancelSpeech() {
   }
 }
 
-/* Lecture vocale synchrone (exigé par iOS Safari pour conserver le jeton d'activation audio),
-   avec libération propre du micro et protection anti-pause WebKit. */
+/* Résout toujours (fin normale, erreur ou délai de sécurité) pour ne jamais bloquer une session. */
+/* ------------------------------------------------------------------ */
+/* Session audio iPhone : quand le micro s'ouvre, iOS bascule le son    */
+/* sur l'écouteur du haut (volume très faible). On déclare l'usage     */
+/* avant d'enregistrer, puis on remet la lecture sur le haut-parleur.   */
+/* Sans effet sur Android et les navigateurs sans navigator.audioSession. */
+/* ------------------------------------------------------------------ */
+
+export const hasAudioSession = () => typeof navigator !== "undefined" && Boolean(navigator.audioSession);
+
+export function audioForRecording() {
+  try {
+    if (hasAudioSession()) navigator.audioSession.type = "play-and-record";
+  } catch {
+    /* non pris en charge */
+  }
+}
+
+export function audioForPlayback() {
+  try {
+    if (!hasAudioSession()) return;
+    // « playback » puis « auto » : force iOS à refaire le routage vers le haut-parleur.
+    navigator.audioSession.type = "playback";
+    navigator.audioSession.type = "auto";
+    navigator.audioSession.type = "playback";
+  } catch {
+    /* non pris en charge */
+  }
+}
+
 export function speak(text, { voiceURI = "", rate = 0.95, lang = "en" } = {}) {
   return new Promise((resolve) => {
     if (!canSpeak() || !text) return resolve(false);
     const synth = window.speechSynthesis;
     let finished = false;
-    let keepAlive = null;
-
     const done = (ok) => {
       if (finished) return;
       finished = true;
       clearTimeout(safety);
-      if (keepAlive) clearInterval(keepAlive);
-      activeUtterance = null;
       resolve(ok);
     };
-
-    const safety = setTimeout(() => done(false), Math.max(6000, String(text).length * 115 + 4500));
-
-    try {
-      // Sur iOS, repasser l'audioSession en playback après le micro restaure le haut-parleur principal (fort et clair)
-      if (isIOS()) {
-        if (typeof navigator !== "undefined" && navigator.audioSession) {
-          try {
-            navigator.audioSession.type = "playback";
-          } catch {
-            /* ignore */
-          }
-        }
-        if (sharedCtx && sharedCtx.state === "running") {
-          sharedCtx.suspend().catch(() => {});
-        }
-      }
-
-      if (synth.speaking || synth.pending) {
+    const safety = setTimeout(() => done(false), Math.max(5000, String(text).length * 110 + 4000));
+    (async () => {
+      try {
         synth.cancel();
-      }
-      if (synth.paused) {
-        synth.resume();
-      }
-
-      const voices = refreshVoices();
-      const utterance = new window.SpeechSynthesisUtterance(String(text));
-      activeUtterance = utterance; // empêche le garbage collector iOS de couper la phrase
-
-      const fr = lang === "fr";
-      const chosen = pickBestVoice(voices, { fr, voiceURI });
-      if (chosen) {
-        utterance.voice = chosen;
-        utterance.lang = chosen.lang;
-      } else {
-        utterance.lang = fr ? "fr-FR" : "en-US";
-      }
-      utterance.volume = 1;
-      utterance.rate = Math.max(0.6, Math.min(1.3, Number(rate) || 0.95));
-      utterance.onend = () => done(true);
-      utterance.onerror = () => done(false);
-
-      // Sur iOS, un léger délai de 40 ms est nécessaire UNIQUEMENT si on vient d'annuler une lecture en cours ;
-      // sinon on appelle synth.speak() de façon strictement synchrone dans le geste utilisateur.
-      const launch = () => {
-        if (finished) return;
-        try {
-          if (synth.paused) synth.resume();
-          synth.speak(utterance);
-        } catch {
-          done(false);
+        audioForPlayback();
+        const voices = await waitForVoices(synth);
+        const utterance = new window.SpeechSynthesisUtterance(text);
+        const fr = lang === "fr";
+        const v = fr
+          ? voices.find((x) => /fr-FR/i.test(x.lang)) || voices.find((x) => /^fr/i.test(x.lang))
+          : voices.find((x) => voiceURI && x.voiceURI === voiceURI) ||
+            voices.find((x) => /en-GB/i.test(x.lang)) ||
+            voices.find((x) => /^en/i.test(x.lang));
+        if (v) {
+          utterance.voice = v;
+          utterance.lang = v.lang;
+        } else {
+          utterance.lang = fr ? "fr-FR" : "en-US";
         }
-      };
-
-      if (isIOS() && synth.speaking) setTimeout(launch, 45);
-      else launch();
-
-      // Garde-fou WebKit : sur les textes longs (> 12 s), Safari met parfois speechSynthesis en pause
-      keepAlive = setInterval(() => {
-        if (finished) return;
-        try {
-          if (synth.paused) synth.resume();
-        } catch {
-          /* ignore */
-        }
-      }, 3000);
-    } catch {
-      done(false);
-    }
+        utterance.rate = rate;
+        utterance.onend = () => done(true);
+        utterance.onerror = () => done(false);
+        synth.speak(utterance);
+      } catch {
+        done(false);
+      }
+    })();
   });
 }
 
 /* ------------------------------------------------------------------ */
-/* Reconnaissance vocale (Android / Chrome Desktop)                    */
+/* Reconnaissance vocale (l'utilisateur parle)                         */
+/*                                                                     */
+/* Choix délibéré : continuous = false avec relance entre les phrases. */
+/* Le mode continu de Chrome sur Android duplique des mots dans la     */
+/* transcription. Ici chaque instance est repliée dans la base via     */
+/* mergeSpeech, qui écarte les doublons.                               */
 /* ------------------------------------------------------------------ */
 
 const FATAL_ERRORS = ["not-allowed", "service-not-allowed", "audio-capture", "network", "language-not-supported"];
@@ -243,11 +136,11 @@ export function speechErrorMessage(code) {
   switch (code) {
     case "not-allowed":
     case "service-not-allowed":
-      return "Le micro est bloqué. Autorise-le dans les réglages du site, ou passe en mode écrit.";
+      return "Le micro est bloqué. Autorise-le dans les réglages du site (cadenas de la barre d'adresse), ou passe en mode écrit.";
     case "audio-capture":
       return "Aucun micro détecté. Vérifie qu'aucune autre application ne l'utilise, ou passe en mode écrit.";
     case "network":
-      return "La reconnaissance vocale a besoin d'une connexion internet. Vérifie ton réseau, ou passe en mode écrit.";
+      return "La reconnaissance vocale de Chrome a besoin d'une connexion internet. Vérifie ton réseau, ou passe en mode écrit.";
     case "language-not-supported":
       return "Cette langue n'est pas disponible pour la reconnaissance vocale sur cet appareil.";
     default:
@@ -383,8 +276,42 @@ export function listen({
 }
 
 /* ------------------------------------------------------------------ */
-/* Enregistrement micro sur iPhone / Safari puis transcription Gemini  */
+/* Solution de secours (iPhone, Safari) : enregistrement du micro puis  */
+/* transcription par Gemini. La reconnaissance vocale native n'existe   */
+/* pas sur iOS depuis l'icône d'écran d'accueil et reste instable dans  */
+/* Safari ; le micro, lui, fonctionne partout.                          */
 /* ------------------------------------------------------------------ */
+
+const AC = () => (typeof window !== "undefined" ? window.AudioContext || window.webkitAudioContext || null : null);
+
+export const isIOS = () =>
+  typeof navigator !== "undefined" &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+export const canRecord = () =>
+  typeof navigator !== "undefined" && Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && AC());
+
+/* À privilégier quand la reconnaissance native est absente ou peu fiable. */
+export const needsRecorder = () => canRecord() && (isIOS() || !getSR());
+
+let sharedCtx = null;
+
+/* À appeler dans un geste de l'utilisateur (clic) : iOS refuse de démarrer l'audio sinon. */
+export function unlockAudio() {
+  try {
+    const Ctor = AC();
+    if (!Ctor) return;
+    if (!sharedCtx || sharedCtx.state === "closed") sharedCtx = new Ctor();
+    if (sharedCtx.state === "suspended") sharedCtx.resume();
+    const buf = sharedCtx.createBuffer(1, 1, 22050);
+    const src = sharedCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(sharedCtx.destination);
+    src.start(0);
+  } catch {
+    /* sans effet */
+  }
+}
 
 function toWav16k(chunks, inRate) {
   let total = 0;
@@ -433,8 +360,8 @@ function toWav16k(chunks, inRate) {
   return btoa(bin);
 }
 
-/* Enregistre un tour de parole, s'arrête sur silence et rend immédiatement le haut-parleur principal sur iOS. */
-export function recordTurn({ silenceMs = 2200, noSpeechMs = 12000, maxMs = 45000, onFirstWord } = {}) {
+/* Enregistre un tour de parole, s'arrête sur silence. Résout { wavBase64, latencyMs, durationMs, reason, error }. */
+export function recordTurn({ silenceMs = 2200, noSpeechMs = 12000, maxMs = 45000, onFirstWord, onLevel } = {}) {
   let settled = false;
   let resolvePromise;
   const promise = new Promise((r) => {
@@ -450,20 +377,15 @@ export function recordTurn({ silenceMs = 2200, noSpeechMs = 12000, maxMs = 45000
 
   (async () => {
     try {
-      if (typeof navigator !== "undefined" && navigator.audioSession) {
-        try {
-          navigator.audioSession.type = "play-and-record";
-        } catch {
-          /* ignore */
-        }
-      }
       const Ctor = AC();
       if (!sharedCtx || sharedCtx.state === "closed") sharedCtx = new Ctor();
       if (sharedCtx.state === "suspended") await sharedCtx.resume();
+      audioForRecording();
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch (e) {
+      audioForPlayback();
       settled = true;
       const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
       resolvePromise(empty("error", denied ? "not-allowed" : "audio-capture"));
@@ -498,20 +420,7 @@ export function recordTurn({ silenceMs = 2200, noSpeechMs = 12000, maxMs = 45000
         /* déjà déconnecté */
       }
       if (stream) stream.getTracks().forEach((t) => t.stop());
-      // Indispensable sur iPhone : dès que le micro est coupé, on suspend l'AudioContext
-      // et on repasse l'audioSession en 'playback' pour que le son ne sorte PAS par le petit écouteur téléphonique.
-      if (isIOS()) {
-        if (sharedCtx && sharedCtx.state === "running") {
-          sharedCtx.suspend().catch(() => {});
-        }
-        if (typeof navigator !== "undefined" && navigator.audioSession) {
-          try {
-            navigator.audioSession.type = "playback";
-          } catch {
-            /* ignore */
-          }
-        }
-      }
+      audioForPlayback();
     };
 
     finishRef = (reason) => {
@@ -539,6 +448,7 @@ export function recordTurn({ silenceMs = 2200, noSpeechMs = 12000, maxMs = 45000
       for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
       const rms = Math.sqrt(sum / data.length);
       const now = performance.now();
+      if (onLevel) onLevel(rms);
       if (now - startedAt < 400) {
         noiseSum += rms;
         noiseN += 1;
@@ -576,6 +486,7 @@ export function recordTurn({ silenceMs = 2200, noSpeechMs = 12000, maxMs = 45000
       if (!settled) {
         settled = true;
         if (stream) stream.getTracks().forEach((t) => t.stop());
+        audioForPlayback();
         resolvePromise(empty("manual"));
       }
     },
