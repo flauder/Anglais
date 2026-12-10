@@ -38,6 +38,7 @@ import { buildWeaknessProfile, coachFocus, unitBoost, unitReason, STRUCTURE_PATT
 import { computeOnboardingStatus } from "../adaptiveCourse.js";
 import TopicCatalog from "./TopicCatalog.jsx";
 import InteractiveConversation from "../components/InteractiveConversation.jsx";
+import { ApiKeyGuide, PwaInstallCard } from "../components/SetupGuides.jsx";
 
 const OPENING = "Start the conversation naturally with a brief opening and one question aligned with the session objective.";
 
@@ -1304,6 +1305,10 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
         </div>
       ) : null}
 
+      <div style={{ marginTop: 12 }}>
+        <PwaInstallCard />
+      </div>
+
       {!rigorous ? (() => {
         const ob = computeOnboardingStatus(state, today);
         return (
@@ -1333,17 +1338,14 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
 
             {!ob.hasApiKey ? (
               <div className="ag-obj" style={{ marginTop: 12, marginBottom: 0 }}>
-                <div className="ag-kicker gold">Clé Gemini (coach oral &amp; cours sur mesure)</div>
-                <p className="ag-note" style={{ marginTop: 4 }}>
-                  Colle ta clé API Gemini maintenant pour activer l'oral et les cours adaptatifs (stockée uniquement sur ton téléphone).
-                </p>
+                <div className="ag-kicker gold">Étape préalable : intégrer ta clé API Gemini</div>
                 <div className="ag-row" style={{ marginTop: 8 }}>
                   <input
                     type="password"
                     className="ag-input"
                     style={{ flex: 1, minWidth: 170, padding: "10px 12px" }}
                     value={homeKeyInput}
-                    placeholder="Clé AIza..."
+                    placeholder="Colle ici ta clé AIza..."
                     onChange={(e) => setHomeKeyInput(e.target.value)}
                   />
                   <button
@@ -1359,6 +1361,7 @@ export default function TalkTab({ state, persist, today, goTab, setLive, dueCoun
                     Enregistrer
                   </button>
                 </div>
+                <ApiKeyGuide compact />
               </div>
             ) : null}
 

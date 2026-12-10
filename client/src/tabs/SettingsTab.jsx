@@ -3,6 +3,7 @@ import { COACH_PERSONAS, DEFAULT_SETTINGS, SCHEMA_VERSION, buildInitialState, mi
 import { MODELS, callGemini } from "../gemini.js";
 import { listEnglishVoices, canSpeak, getSR } from "../speech.js";
 import { GOALS, INTERESTS } from "../scenarios.js";
+import { ApiKeyGuide, PwaInstallCard } from "../components/SetupGuides.jsx";
 
 function reminderDates(time) {
   const [h, m] = String(time || "08:30").split(":").map((x) => parseInt(x, 10) || 0);
@@ -144,15 +145,36 @@ export default function SettingsTab({ state, persist, today }) {
     setMsg({ kind: "ok", text: "Progression réinitialisée. Ta clé API est conservée." });
   }
 
+  const [showKey, setShowKey] = useState(false);
+
   return (
     <>
       {msg.text ? <div className={msg.kind === "err" ? "ag-alert" : "ag-ok"}>{msg.text}</div> : null}
 
+      <PwaInstallCard alwaysShow />
+
       <div className="ag-card">
-        <h2 className="ag-h">Connexion Gemini</h2>
-        <label className="ag-field">
+        <div className="ag-row between">
+          <h2 className="ag-h" style={{ marginBottom: 0 }}>Connexion Gemini</h2>
+          <span className="ag-pill">{s.apiKey ? "Clé enregistrée" : "Clé manquante"}</span>
+        </div>
+        <label className="ag-field" style={{ marginTop: 12 }}>
           <span>Clé API Gemini</span>
-          <input type="password" autoComplete="off" value={s.apiKey} placeholder="AIza..." onChange={(e) => set({ apiKey: e.target.value.trim() })} />
+          <div className="ag-row">
+            <input
+              type={showKey ? "text" : "password"}
+              style={{ flex: 1, minWidth: 170 }}
+              autoComplete="off"
+              value={s.apiKey}
+              placeholder="Colle ici ta clé AIza..."
+              onChange={(e) => set({ apiKey: e.target.value.trim() })}
+            />
+            {s.apiKey ? (
+              <button type="button" className="ag-btn ghost sm" onClick={() => setShowKey((v) => !v)}>
+                {showKey ? "Masquer" : "Voir"}
+              </button>
+            ) : null}
+          </div>
         </label>
         <label className="ag-field">
           <span>Modèle</span>
@@ -165,12 +187,23 @@ export default function SettingsTab({ state, persist, today }) {
           </select>
         </label>
         <div className="ag-row">
-          <button className="ag-btn ghost" disabled={testing || !s.apiKey} onClick={testKey}>
-            {testing ? "Test en cours..." : "Tester la clé"}
+          <button className="ag-btn" disabled={testing || !s.apiKey} onClick={testKey}>
+            {testing ? "Vérification..." : "Vérifier ma clé"}
           </button>
+          <a
+            className="ag-btn ghost"
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Créer une clé gratuite
+          </a>
         </div>
+
+        <ApiKeyGuide />
+
         <p className="ag-note" style={{ marginTop: 10 }}>
-          La clé reste dans ce navigateur et n'est jamais incluse dans les exports. Crée-la sur aistudio.google.com et, dans Google Cloud, restreins-la au domaine de ton application (référent HTTP) pour qu'elle ne serve nulle part ailleurs.
+          Sécurité : ta clé reste stockée uniquement dans la mémoire locale de cet appareil et n'est jamais envoyée ailleurs qu'à Google Gemini.
         </p>
       </div>
 

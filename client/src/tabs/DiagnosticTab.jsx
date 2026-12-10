@@ -8,6 +8,7 @@ import SkillRadar from "../components/SkillRadar.jsx";
 import Trajectory from "../components/Trajectory.jsx";
 import { practicePace } from "../trajectory.js";
 import { applyMeasure } from "../ability.js";
+import { ApiKeyGuide } from "../components/SetupGuides.jsx";
 
 export const TOPIC_LABELS = {
   tense: "Temps verbaux",
@@ -356,6 +357,7 @@ export default function Diagnostic({ state, persist, today, startMode = "hub", o
               Enregistrer
             </button>
           </div>
+          <ApiKeyGuide compact />
         </div>
       ) : null}
 
