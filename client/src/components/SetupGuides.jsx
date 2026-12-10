@@ -111,8 +111,15 @@ export function PwaInstallCard({ alwaysShow = false }) {
     setDeferredPrompt(null);
   }
 
+  const CANONICAL_URL = "https://flauder.github.io/Anglais/";
+
   async function copyCurrentUrl() {
-    const url = typeof window !== "undefined" ? window.location.href.split("#")[0] : "https://flauder.github.io/Anglais/";
+    const url =
+      typeof window !== "undefined" && /github\.io/i.test(window.location.hostname)
+        ? CANONICAL_URL
+        : typeof window !== "undefined"
+          ? window.location.href.split("#")[0]
+          : CANONICAL_URL;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);

@@ -39,12 +39,19 @@ function downloadIcs(time) {
     "BEGIN:VALARM", "TRIGGER:PT0M", "ACTION:DISPLAY", "DESCRIPTION:Anglais", "END:VALARM",
     "END:VEVENT", "END:VCALENDAR",
   ].join("\r\n");
-  const blob = new Blob([ics], { type: "text/calendar" });
+  if (isIOS()) {
+    // Sur iOS Safari / PWA, data:text/calendar ouvre directement l'ajout natif au Calendrier Apple sans erreur 404 blob:
+    window.location.href = `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`;
+    return;
+  }
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
   const a2 = document.createElement("a");
   a2.href = URL.createObjectURL(blob);
   a2.download = "rappel-anglais.ics";
+  document.body.appendChild(a2);
   a2.click();
-  setTimeout(() => URL.revokeObjectURL(a2.href), 2000);
+  document.body.removeChild(a2);
+  setTimeout(() => URL.revokeObjectURL(a2.href), 5000);
 }
 
 export default function SettingsTab({ state, persist, today }) {
@@ -84,15 +91,32 @@ export default function SettingsTab({ state, persist, today }) {
     }
   }
 
-  function exportJSON() {
+  async function exportJSON() {
     const safe = { ...state, schema_version: SCHEMA_VERSION, settings: { ...state.settings, apiKey: "" }, exported_at: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" });
+    const filename = `anglais-sauvegarde-${toLocalISO()}.json`;
+    const jsonStr = JSON.stringify(safe, null, 2);
+    if (isIOS() && typeof navigator !== "undefined" && navigator.share) {
+      try {
+        const file = new File([jsonStr], filename, { type: "application/json" });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "Sauvegarde anglais" });
+          set({ lastExportAt: toLocalISO() });
+          setMsg({ kind: "ok", text: "Sauvegarde enregistrée (sans ta clé API)." });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+      }
+    }
+    const blob = new Blob([jsonStr], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `anglais-sauvegarde-${toLocalISO()}.json`;
+    a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
     set({ lastExportAt: toLocalISO() });
     setMsg({ kind: "ok", text: "Sauvegarde exportée (sans ta clé API)." });
   }
