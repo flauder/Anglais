@@ -41,3 +41,11 @@ V17 : niveau continu sur quatre domaines (grammaire, vocabulaire, écoute, oral)
 V17.1 : test guidé du son et du micro (voix du coach, captation et compréhension de la phrase, volume après le micro) avec conseils selon l'appareil ; sur iPhone, la session audio passe en enregistrement avant le micro puis revient sur le haut-parleur après (corrige le son qui part dans l'écouteur du haut) ; vumètre pendant l'enregistrement.
 
 V18 : Dialogue du jour (conversation libre uniquement orale avec Emma, sur tous les sujets, niveau adapté en continu, boutons Répète et Plus lentement, texte masqué par défaut, aucune correction pendant l'échange, bilan final : résumé de la conversation, points forts, corrections, mots manquants, phrase améliorée à répéter, priorités) accessible depuis l'accueil, le plan du jour et l'onglet Réviser ; première connexion guidée (prénom, clé Gemini en quatre gestes avec collage et vérification, objectifs et centres d'intérêt, test du son).
+
+## Édition Emma
+
+[Ouvrir Emma sur GitHub Pages](https://flauder.github.io/Anglais/again.html) · [Code autonome](public/again.html)
+
+Cette édition parallèle conserve ses propres bilans. La V18 reste disponible à la racine et sa progression est inchangée. Vite copie public/again.html dans dist. Pour une publication directe depuis la branche, again.html redirige vers le même fichier source.
+
+Dans Réglages → Gemini, créer une clé personnelle restreinte et tester la connexion. La clé reste dans la session du navigateur. Ne jamais la publier. Le mode Live expérimental transmet le micro à Google et dépend du modèle disponible. Les quotas locaux ne garantissent pas de plafond de facturation. Sans clé, utiliser la démo.
