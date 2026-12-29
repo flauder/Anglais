@@ -519,7 +519,14 @@
       draw();
     }
     let demoReadyAt = 0;
+    // Une seule entrée temporaire par conversation. Retour quitte la séance,
+    // puis le navigateur reprend son comportement habituel.
+    window.addEventListener("popstate", () => {
+      if (step >= 0 && !history.state?.emmaSession) finish();
+    });
     function start() {
+      if (step >= 0) return;
+      if (!history.state?.emmaSession) history.pushState({ emmaSession: true }, "");
       demoReadyAt = 0;
       session = !!key;
       current = null;
@@ -1759,6 +1766,8 @@
       }
     }
     function finish() {
+      if (step < 0) return;
+      if (history.state?.emmaSession) history.back();
       if (streamSession) {
         endStream();
         busy = false;
