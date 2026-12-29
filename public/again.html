@@ -3,8 +3,20 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1,viewport-fit=cover"
-  /><title>again. — Emma</title>
+  /><link rel="manifest" href="./emma.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="theme-color" content="#0c0c14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Emma">
+  <title>again. — Emma</title>
   <style>
+    #install {color:var(--a);font-size:14px;padding:0 9px;border:1px solid #ffffff25}
+    .live #install, #install[hidden]{display:none}
+    #how {width:min(90vw,365px);background:#19172b;color:white;border:1px solid #ffffff24;border-radius:26px;padding:24px;--a:#c7baff}
+    #how::backdrop {background:#080713bc}
+    #how p {margin:16px 0}
+    @media(max-width:350px){header strong{font-size:23px}header #tools{gap:2px}}
+
     * {
       box-sizing: border-box;
     }
@@ -362,9 +374,52 @@
       opacity: 0.6;
     }
   .setup a{display:block;color:var(--a);font-weight:600;padding:11px 0;text-underline-offset:4px}.setup label{display:grid;grid-template-columns:1fr auto}.setup select,.setup label input:not([type]){grid-column:1/-1;width:100%;max-width:100%;min-height:44px}#copy .setup .pill{width:100%;margin:12px 0 0;height:48px}#copy .setup p{font-size:14px}#result{color:var(--a)}</style>
+  <dialog id="how" aria-labelledby="howTitle">
+    <strong id="howTitle">Installer Emma</strong>
+    <p id="steps"></p>
+    <p>Ouvre ce lien dans ton navigateur habituel. Gemini nécessite Internet.</p>
+    <form method="dialog"><button class="pill">Compris</button></form>
+  </dialog>
+  <script>
+    addEventListener("DOMContentLoaded", () => {
+      const button = document.getElementById("install");
+      const standalone = matchMedia("(display-mode: standalone)");
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const android = /Android/.test(navigator.userAgent);
+      let promptEvent;
+      button.hidden = standalone.matches || !!navigator.standalone || location.protocol === "file:";
+      if ("serviceWorker" in navigator && isSecureContext && location.protocol !== "file:") {
+        navigator.serviceWorker.register("./emma-sw.js", {scope:"./again.html"})
+          .catch(() => console.warn("Mode hors ligne indisponible"));
+      }
+      addEventListener("beforeinstallprompt", event => {
+        event.preventDefault();
+        promptEvent = event;
+      });
+      addEventListener("appinstalled", () => {button.hidden = true; promptEvent = null});
+      button.onclick = async () => {
+        if (promptEvent) {
+          const event = promptEvent;
+          promptEvent = null;
+          try {
+            await event.prompt();
+            if ((await event.userChoice).outcome === "accepted") button.hidden = true;
+            return;
+          } catch {}
+        }
+        document.getElementById("steps").textContent = ios
+          ? "Dans Safari, touche Partager → Sur l’écran d’accueil. Active « Ouvrir comme app » si proposé, puis touche Ajouter."
+          : android ? "Dans Chrome, ouvre ⋮ → Ajouter à l’écran d’accueil → Installer."
+          : "Dans Chrome ou Edge, utilise l’icône d’installation dans la barre d’adresse. Sur Mac avec Safari, choisis Fichier → Ajouter au Dock.";
+        document.getElementById("how").showModal();
+      };
+    });
+  </script>
   <main>
     <header>
       <strong>again<b>.</b></strong>
+      <button id="install" hidden>Installer</button>
       <div id="tools"></div>
     </header>
     <section>
