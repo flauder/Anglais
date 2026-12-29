@@ -332,6 +332,7 @@
     h1 {
       overflow-wrap: anywhere;
     }
+    #secret {font-size:16px;scroll-margin:80px} #result{scroll-margin:24px} #connectBtn:disabled{opacity:1} #connectedActions button{color:var(--a)}
     #secret,
     form input {
       background: #ffffff0b;
@@ -980,10 +981,12 @@
       <p>Connecte-toi avec Google. Clique sur « Créer une clé API », choisis ou crée un projet, puis copie la clé.</p>
       <a target="_blank" rel="noopener noreferrer" href="https://aistudio.google.com/apikey">Créer ma clé dans Google AI Studio ↗</a>
       <p>Colle-la ici. Garde-la privée.</p>
-      <input type="password" id="secret" aria-label="Clé API Gemini" placeholder="Clé API Gemini" autocomplete="off">
-      ${btn("Tester et connecter","connect()",null,"pill")}
+      <input type="password" id="secret" onkeydown="if(event.key==='Enter'){event.preventDefault();connect()}" aria-label="Clé API Gemini" placeholder="Clé API Gemini" autocomplete="off">
+      <button type="button" class="pill" id="connectBtn" onclick="connect()">Tester et connecter</button>
+      <p id="result" role="status" aria-live="polite">${esc(testing)}</p>
+      <div id="connectedActions">${key?btn("Parler avec Emma","go(0);start()"):''}</div>
       ${key?btn("Déconnecter","disconnect()"):''}
-      <p id="result" role="status">${esc(testing)}</p>
+
       <details><summary>Confidentialité et coût</summary>
       <p>La clé reste dans cet onglet. Restreins-la à Gemini. Google reçoit le profil, les messages et, si activés, les résumés. Live envoie le son du micro en continu. Le test vérifie Emma uniquement.</p>
       <a href="https://ai.google.dev/gemini-api/docs/api-key?hl=fr" target="_blank" rel="noopener noreferrer">Guide de Google ↗</a>
@@ -1011,35 +1014,63 @@
       } catch {}
       draw();
     }
-    async function connect() {
-      let candidate = $("#secret").value.trim() || key;
-      if (!candidate) {
-        $("#result").textContent = "Saisis une clé";
-        return;
-      }
-      $("#result").textContent = "Test en cours…";
-      let id = epoch;
-      try {
-        await ask('Return {"ok":true}', false, candidate);
-        if (id !== epoch) return;
-        key = candidate;
-        testing = "Connexion réussie";
-        try {
-          sessionStorage.againKey = key;
-        } catch {}
-      } catch (e) {
-        testing = e.message;
-      }
-      if (id === epoch) draw();
+    function geminiError(status, body) {
+      // Only display fixed messages, never echo a credential or provider payload.
+      const info = JSON.stringify(body || {});
+      if (/API_KEY_HTTP_REFERRER_BLOCKED|referer|referrer/i.test(info))
+        return "Site bloqué par Google. Autorise https://flauder.github.io/* dans les restrictions de ta clé.";
+      if (/SERVICE_DISABLED|API_KEY_SERVICE_BLOCKED/.test(info))
+        return "Autorise la Generative Language API dans le projet Google de cette clé.";
+      if (/API_KEY_INVALID|API_KEY_EXPIRED|api key not valid|leaked|unrestricted|expired/i.test(info))
+        return "Clé refusée. Crée une nouvelle clé dans AI Studio et attends une minute avant de réessayer.";
+      if (/user location|unsupported country/i.test(info)) return "Gemini est indisponible dans cette région.";
+      if (status===429) return "Quota Gemini atteint. Vérifie les limites du projet dans AI Studio.";
+      if (status===404) return "Modèle indisponible. Vérifie le nom dans Réglages avancés.";
+      if (status===403) return "Accès refusé par Google. Vérifie les restrictions du projet et de la clé.";
+      if (status===401) return "Authentification refusée. Vérifie la clé dans AI Studio.";
+      if (status===400) return "Google refuse la requête. Vérifie la clé et le modèle choisi.";
+      return "Erreur Gemini " + status + ". Réessaie dans un instant.";
     }
-    async function ask(prompt, james = false, secret = key) {
+    function connect() {
+      const field = $("#secret"), button = $("#connectBtn"), result = $("#result");
+      if (!button || button.disabled) return;
+      const candidate = field.value.replace(/[\s\u200B-\u200D\uFEFF]/g,"") || key;
+      const show = message => {
+        result.textContent = message;
+        result.scrollIntoView({block:"nearest"});
+      };
+      if (!candidate) {show("Saisis une clé Gemini avant de tester.");field.focus();return;}
+      if (!/^[a-zA-Z0-9._-]+$/.test(candidate)) {show("Colle uniquement la clé, sans guillemets ni lien.");return;}
+      if (!navigator.onLine) {show("Hors ligne. Reconnecte-toi à Internet.");return;}
+      field.blur();
+      button.disabled = field.disabled = true;
+      button.textContent = "Connexion en cours…";
+      show("Vérification auprès de Google…");
+      const id=epoch;
+      const active=()=>id===epoch && button.isConnected;
+      const slow=setTimeout(()=>{if(active())show("En attente de Google… arrêt automatique après 20 secondes.")},4500);
+      ask('Return {"ok":true}',false,candidate,20000).then(()=>{
+        if(!active())return;
+        key=candidate;
+        try{sessionStorage.againKey=key}catch{}
+        testing="Connexion réussie";
+        draw();
+        $("#result").scrollIntoView({block:"center"});
+      }).catch(e=>{
+        if(!active())return;
+        button.textContent="Tester et connecter";
+        button.disabled=field.disabled=false;
+        show(e.message+(key?" La connexion précédente reste active.":""));
+      }).finally(()=>clearTimeout(slow))
+    }
+    async function ask(prompt, james = false, secret = key, timeout = 45000) {
       let model = (james ? opt.judge : opt.model).trim();
       if (!/^[a-zA-Z0-9._-]+$/.test(model))
         throw Error("Nom de modèle invalide");
       usage();
       let ctrl = new AbortController();
       controller = ctrl;
-      let timer = setTimeout(() => ctrl.abort(), 45000);
+      let timer = setTimeout(() => ctrl.abort(), timeout);
       try {
         let res = await fetch(
           "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -1061,15 +1092,7 @@
             }),
           },
         );
-        if (!res.ok)
-          throw Error(
-            {
-              400: "Clé ou paramètres invalides",
-              403: "Accès refusé",
-              404: "Modèle indisponible",
-              429: "Quota Gemini atteint",
-            }[res.status] || "Erreur Gemini " + res.status,
-          );
+        if (!res.ok) throw Error(geminiError(res.status, await res.json().catch(()=>null)));
         let data = await res.json();
         usage(data.usageMetadata?.totalTokenCount || 0);
         return JSON.parse(
@@ -1081,9 +1104,9 @@
       } catch (e) {
         throw Error(
           e.name === "AbortError"
-            ? "Délai dépassé"
+            ? "Google ne répond pas. Vérifie le réseau puis réessaie."
             : e instanceof TypeError
-              ? "Réseau ou réponse indisponible"
+              ? "Google injoignable ou réponse vide. Ouvre Emma dans Chrome ou Safari et vérifie ta connexion."
               : e instanceof SyntaxError
                 ? "Réponse illisible"
                 : e.message,
