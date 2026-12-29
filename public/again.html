@@ -587,7 +587,7 @@
         return;
       }
       step =
-        opt.level === "easy" || (opt.level === "auto" && (simple || used))
+        opt.level === "easy" || (opt.level === "auto" && (simple || turns.at(-1).hint))
           ? 2
           : 1;
       used = help = opt.tips;
