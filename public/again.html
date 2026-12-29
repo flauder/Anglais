@@ -549,7 +549,7 @@
         draw();
         u.onend = u.onerror = (e) => {
           if (epoch == id) {
-            if (opt.auto && e.type === "end") return listen();
+            if (opt.auto && e.type === "end" && !document.querySelector("nav input")?.value) return listen();
             status = "À toi de parler";
             draw();
           }
@@ -599,10 +599,11 @@
                     e.results[0][0].transcript,
                   );
           };
-          rec.onerror = rec.onend = () => {
+          rec.onerror = rec.onend = (event) => {
             if (id === epoch) {
               rec = null;
-              status = "Essaie à nouveau ou écris ta réponse";
+              ++epoch;
+              status = event.error==="not-allowed" ? "Autorise le micro dans ton navigateur" : event.error==="network" ? "Dictée indisponible · vérifie le réseau" : "Aucune voix détectée · réessaie";
               draw();
             }
           };
@@ -980,11 +981,11 @@
       <small>01 · ${key?'Clé en session':'Connecter Emma'}</small>
       <p>Connecte-toi avec Google. Clique sur « Créer une clé API », choisis ou crée un projet, puis copie la clé.</p>
       <a target="_blank" rel="noopener noreferrer" href="https://aistudio.google.com/apikey">Créer ma clé dans Google AI Studio ↗</a>
-      <p>Colle-la ici. Garde-la privée.</p>
+      <p>Colle la clé ici, dans l’application installée si tu l’utilises. Elle reste dans cette session uniquement.</p>
       <input type="password" id="secret" onkeydown="if(event.key==='Enter'){event.preventDefault();connect()}" aria-label="Clé API Gemini" placeholder="Clé API Gemini" autocomplete="off">
       <button type="button" class="pill" id="connectBtn" onclick="connect()">Tester et connecter</button>
       <p id="result" role="status" aria-live="polite">${esc(testing)}</p>
-      <div id="connectedActions">${key?btn("Parler avec Emma","go(0);start()"):''}</div>
+      <div id="connectedActions">${key?'<p>Modèle classique · '+esc(opt.model)+'<br>Live et micro à vérifier séparément.</p>'+btn("Parler avec Emma","go(0);start()"):''}</div>
       ${key?btn("Déconnecter","disconnect()"):''}
 
       <details><summary>Confidentialité et coût</summary>
@@ -1006,7 +1007,9 @@
       ${groups[4][2].filter(x=>['model','judge','liveModel','temp','limit','length'].includes(x[0])).map(row).join('')}
       <p>La créativité varie les réponses. La limite quotidienne compte les appels locaux, dont un par connexion Live. Elle ne limite pas la facture.</p></details></article>`
     }
+    let refreshConnection=false;
     function disconnect() {
+      refreshConnection=true;
       key = "";
       testing = "";
       try {
@@ -1049,11 +1052,12 @@
       const id=epoch;
       const active=()=>id===epoch && button.isConnected;
       const slow=setTimeout(()=>{if(active())show("En attente de Google… arrêt automatique après 20 secondes.")},4500);
-      ask('Return {"ok":true}',false,candidate,20000).then(()=>{
+      ask('Reply only with the following JSON object: {"ok":true}',false,candidate,20000).then(response=>{
+        if(response?.ok!==true)throw Error("Google a répondu sans confirmer le test. Réessaie.");
         if(!active())return;
         key=candidate;
         try{sessionStorage.againKey=key}catch{}
-        testing="Connexion réussie";
+        refreshConnection=true;testing="Connexion réussie";
         draw();
         $("#result").scrollIntoView({block:"center"});
       }).catch(e=>{
@@ -1069,7 +1073,7 @@
         throw Error("Nom de modèle invalide");
       usage();
       let ctrl = new AbortController();
-      controller = ctrl;
+      if (!james) controller = ctrl;
       let timer = setTimeout(() => ctrl.abort(), timeout);
       try {
         let res = await fetch(
@@ -1095,12 +1099,12 @@
         if (!res.ok) throw Error(geminiError(res.status, await res.json().catch(()=>null)));
         let data = await res.json();
         usage(data.usageMetadata?.totalTokenCount || 0);
-        return JSON.parse(
-          data.candidates[0].content.parts
-            .filter((x) => !x.thought)
-            .map((x) => x.text)
-            .join(""),
-        );
+        const answer=data.candidates?.[0];
+        if(data.promptFeedback?.blockReason || answer?.finishReason==="SAFETY")
+          throw Error("Réponse bloquée par Google. Change de sujet.");
+        const text=answer?.content?.parts?.filter(x=>!x.thought).map(x=>x.text||"").join("").trim();
+        if(!text) throw Error("Google a renvoyé une réponse vide. Réessaie.");
+        return JSON.parse(text);
       } catch (e) {
         throw Error(
           e.name === "AbortError"
@@ -1178,7 +1182,7 @@
             JSON.stringify(turns.slice(-10)),
         );
         if (id !== epoch) return;
-        if (!result.line || typeof result.line !== "string")
+        if (!["line","fr","hint"].every(k=>typeof result?.[k]==="string" && result[k].trim()))
           throw Error("Réponse incomplète");
         current = result;
         busy = false;
@@ -1222,11 +1226,10 @@
           true,
         );
         if (
-          !result.win ||
-          !result.expression ||
+          !["win","expression","fix","lesson","level","next","memory"].every(k=>typeof result?.[k]==="string" && result[k].trim()) ||
           !Array.isArray(result.quiz) ||
           !result.quiz.length ||
-          !result.quiz.every((q) => Array.isArray(q) && [1, 2].includes(q[4]))
+          !result.quiz.every((q) => Array.isArray(q) && q.slice(0,4).every(x=>typeof x==="string"&&x.trim()) && [1, 2].includes(q[4]))
         )
           throw Error("Bilan incomplet");
         r.report = result;
@@ -1343,23 +1346,22 @@
       busy = true;
       draw();
       liveUI();
-      function fail() {
+      function fail(reason) {
         if (streamSession !== a) return;
         endStream();
         busy = false;
-        failure = "Live indisponible. Passe en mode classique.";
+        failure = typeof reason==="string" ? reason : "Live indisponible. Essaie le mode classique.";
         draw();
       }
       try {
-        if (
-          !navigator.mediaDevices ||
-          !sound ||
-          !/^gemini-[\w.-]+$/.test(opt.liveModel)
-        )
-          throw Error();
+        if(!sound)return fail("Active le son pour utiliser Live.");
+        if(!navigator.mediaDevices?.getUserMedia)return fail("Micro indisponible dans ce navigateur.");
+        if(!/^gemini-[\w.-]+$/.test(opt.liveModel))return fail("Nom de modèle Live invalide.");
+        a.timer=setTimeout(()=>fail("Connexion Live expirée. Vérifie le micro et le réseau."),25000);
         usage();
         let audio = (a.audio = new AudioContext({ sampleRate: 16000 }));
         await audio.resume();
+        if(streamSession!==a)return;
         let mic = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
@@ -1372,12 +1374,13 @@
           return;
         }
         a.mic = mic;
+        mic.getAudioTracks().forEach(track=>track.enabled=!a.mute);
         let ws = (a.ws = new WebSocket(
           "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
             encodeURIComponent(key),
         ));
-        a.timer = setTimeout(fail, 20000);
-        ws.onerror = ws.onclose = fail;
+        clearTimeout(a.timer);a.timer = setTimeout(()=>fail("Le serveur Live ne répond pas."),20000);
+        ws.onclose = event=>fail(event.code===1008?"Accès Live refusé. Vérifie le modèle Live et les droits du projet.":undefined);
         ws.onopen = () =>
           ws.send(
             JSON.stringify({
@@ -1418,6 +1421,7 @@
               typeof e.data === "string" ? e.data : await e.data.text(),
             );
             if (streamSession !== a) return;
+            if(data.error)return fail(geminiError(data.error.code,data));
             if (data.setupComplete) {
               clearTimeout(a.timer);
               let input = audio.createMediaStreamSource(mic),
@@ -1511,11 +1515,16 @@
             fail();
           }
         };
-      } catch {
-        fail();
+      } catch (e) {
+        fail(e.name==="NotAllowedError"?"Accès au micro refusé. Autorise-le dans ton navigateur.":e.message==="Limite quotidienne atteinte"?e.message:undefined);
       }
     }
-    window.addEventListener("pagehide", endStream);
+    window.addEventListener("pagehide", () => {
+      if(streamSession){endStream();busy=false;failure="Live interrompu. Reprends en mode classique.";draw()}
+      stop();
+      if(busy){controller?.abort();busy=false;failure="Session interrompue";draw()}
+      if(document.getElementById("connectBtn")?.disabled){refreshConnection=true;testing="Test interrompu. Réessaie.";draw()}
+    });
     function voices() {
       let list =
         speech
@@ -1543,7 +1552,7 @@
               (!r.report ||
                 (Array.isArray(r.report.quiz) &&
                   r.report.quiz.every(
-                    (q) => Array.isArray(q) && [1, 2].includes(q[4]),
+                    (q) => Array.isArray(q) && q.slice(0,4).every(x=>typeof x==="string"&&x.trim()) && [1, 2].includes(q[4]),
                   ))),
           )
         )
@@ -1808,6 +1817,11 @@
       "M3 7h5m5 0h8M3 17h10m5 0h3M8 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
     );
     function draw() {
+      const field = document.querySelector("nav input[name=answer]");
+      const draft = field && current && !busy && step>=0 ? field.value : "";
+      const writing = field && field === document.activeElement;
+      const oldConnection = page===4 && group===4 ? document.getElementById("secret")?.closest("article") : null;
+      const scroll = $("section").scrollTop;
       $("section").scrollTop = 0;
       let live = step >= 0,
         s = stories[page == 1 ? scene + 1 : 0],
@@ -2073,7 +2087,7 @@
             esc(failure || "Un instant…") +
             "</h1>";
           f.innerHTML = failure
-            ? btn("Continuer en classique", "nextAI()")
+            ? btn(opt.realtime?"Continuer en classique":"Réessayer", "nextAI()")
             : "";
           n.innerHTML = "";
         } else {
@@ -2096,6 +2110,16 @@
         }
       }
       $("#copy").innerHTML = html;
+      if(oldConnection && !refreshConnection){
+        document.getElementById("secret")?.closest("article")?.replaceWith(oldConnection);
+        $("section").scrollTop=scroll;
+      }
+      refreshConnection=false;
+      const input = document.querySelector("nav input[name=answer]");
+      if(input && draft){
+        input.value=draft;
+        if(writing) input.focus({preventScroll:true});
+      }
     }
     draw();
     function advance() {

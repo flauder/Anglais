@@ -1,0 +1,103 @@
+"""Run from repo root with Playwright for Python and system Chromium.
+No external calls. Set EMMA_HTML to compare another build.
+"""
+import json
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+html = Path(os.getenv("EMMA_HTML", "public/again.html")).read_text()
+errors = []
+requests = []
+def respond(route):
+    req = route.request
+    if "googleapis.com" not in req.url:
+        return route.fulfill(content_type="text/html", body=html)
+    token = req.headers["x-goog-api-key"]
+    requests.append(token)
+    prompt = req.post_data_json["contents"][0]["parts"][0]["text"]
+    if token == "network":
+        return route.abort()
+    if token.isdigit():
+        return route.fulfill(status=int(token), json={"error":{}})
+    if token == "empty":
+        return route.fulfill(json={"candidates":[]})
+    answer = {"ok":token!="false"}
+    if "Tu es Emma" in prompt:
+        answer = dict(line="Where would you go?",fr="Où irais-tu ?",hint="I'd go...")
+    if "Tu es James" in prompt:
+        answer = dict(win="ok",level="B1",fix="fix",next="go",memory="mem",
+                      expression="Would",lesson="exp",quiz=[["A___","<hi>","b","yes",1]])
+    route.fulfill(json={"candidates":[{"content":{"parts":[{"text":json.dumps(answer)}]}}]})
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path="/usr/bin/chromium", args=["--no-sandbox"])
+    t=browser.new_page(viewport={"width":360,"height":740},is_mobile=True,has_touch=True, service_workers="block")
+    t.route("**/*", respond)
+    t.on("pageerror",lambda e: errors.append(str(e)))
+    t.set_default_timeout(6000)
+    def tap(name):
+        t.get_by_role("button",name=name,exact=True).tap()
+    t.goto("https://example.test/again.html")
+    tap("Démo · Connecter Gemini")
+    assert t.get_by_label("Voix Live").locator("option").count()==30
+    t.fill("#secret","mock")
+    tap("Couper le son")
+    assert t.input_value("#secret")=="mock", "saisie effacée"
+    for token,expected in [("","Saisis"),("400","refuse"),("403","refusé"),("404","indisponible"),("429","Quota"),("503","503"),("network","injoignable"),("empty","vide"),("false","confirmer")]:
+        t.fill("#secret",token)
+        t.tap("#connectBtn")
+        t.wait_for_function("!document.querySelector('#connectBtn').disabled")
+        assert expected in t.inner_text("#result"),t.inner_text("#result")
+        assert t.input_value("#secret")==token
+    print("Saisie et neuf erreurs OK")
+    t.fill("#secret"," mock ")
+    t.press("#secret","Enter")
+    t.get_by_text("Connexion réussie").wait_for()
+    assert requests.count("mock")==1
+    tap("Parler avec Emma")
+    t.fill("nav input","draft")
+    tap("Indice")
+    assert t.input_value("nav input")=="draft"
+    for _ in range(4):
+        t.fill("nav input","test answer")
+        tap("Envoyer")
+    tap("Ouvrir Déclic")
+    tap("<hi>")
+    tap("Continuer")
+    tap("Évolution")
+    t.reload()
+    tap("Évolution")
+    assert "Avec Emma" in t.inner_text("section")
+    assert "mock" not in t.evaluate("JSON.stringify(localStorage)")
+    print("Conversation, bilan, Déclic, historique OK")
+    tap("Réglages")
+    for i in range(8):
+        t.locator(".log").nth(i).tap()
+        tap("Tous les réglages")
+    t.locator(".log").first.tap()
+    tap("Déconnecter")
+    assert not t.evaluate("sessionStorage.againKey")
+    tap("Fermer")
+    tap("Emma")
+    tap("Parler avec Emma")
+    tap("Réponse courte")
+    tap("Simuler ma réponse")
+    tap("Ouvrir Déclic")
+    tap("to")
+    tap("Continuer")
+    print("Réglages, déconnexion et démo OK")
+    assert not errors,errors
+    t.add_init_script("""sessionStorage.againKey='mock';
+      localStorage.againSound='true';
+      localStorage.againPrefs=JSON.stringify({realtime:true});
+      Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{
+        throw new DOMException('Denied','NotAllowedError')
+      }}});""")
+    t.reload()
+    tap("Parler avec Emma")
+    t.get_by_text("Accès au micro refusé",exact=False).wait_for()
+    tap("Continuer en classique")
+    t.locator("nav input").wait_for()
+    assert not errors,errors
+    print("Refus micro Live et repli classique OK")
