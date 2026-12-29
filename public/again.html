@@ -914,8 +914,8 @@
       ],
     ];
     Object.assign(defaults, {
-      model: "gemini-2.5-flash",
-      judge: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
+      judge: "gemini-3.5-flash-lite",
       temp: 0.7,
       limit: 100,
       length: 4,
@@ -947,12 +947,16 @@
       mic: 72,
       voice: "Automatique",
       realtime: false,
-      liveModel: "gemini-2.5-flash-native-audio-preview-12-2025",
+      liveModel: "gemini-3.8-live",
       liveVoice: "Kore",
       silence: 1100,
       sensitivity: "START_SENSITIVITY_HIGH",
     });
     opt = { ...defaults, ...opt };
+    // Anciens modèles retirés ou réservés aux comptes historiques : Google renvoie 404.
+    for (const k of ["model", "judge"])
+      if (/^gemini-(1\.|2\.|3\.5-flash$|3\.7-flash$)/.test(String(opt[k] || "").trim())) opt[k] = defaults[k];
+    if (/^gemini-(2\.|3\.1-flash-live)/.test(String(opt.liveModel || "").trim())) opt.liveModel = defaults.liveModel;
     groups.push(...extra);
     groups[4][2].push(
       ["realtime", "Gemini Live · expérimental"],
@@ -1089,10 +1093,9 @@
             },
             body: JSON.stringify({
               contents: [{ role: "user", parts: [{ text: prompt }] }],
-              generationConfig: {
-                temperature: james ? 0.25 : opt.temp,
-                responseMimeType: "application/json",
-              },
+              generationConfig: /^gemini-2\./.test(model)
+                ? { temperature: james ? 0.25 : opt.temp, responseMimeType: "application/json" }
+                : { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: james ? "low" : "minimal" } },
             }),
           },
         );
