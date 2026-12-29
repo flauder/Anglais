@@ -518,7 +518,9 @@
       help = false;
       draw();
     }
+    let demoReadyAt = 0;
     function start() {
+      demoReadyAt = 0;
       session = !!key;
       current = null;
       failure = "";
@@ -558,6 +560,12 @@
       }
     }
     function reply(simple, text) {
+      // Un double appui ne doit pas répondre à la question suivante.
+      if (!text) {
+        const now = performance.now();
+        if (now < demoReadyAt) return;
+        demoReadyAt = now + 450;
+      }
       stop();
       let k = page ? scene + 1 : 0;
       turns.push({
