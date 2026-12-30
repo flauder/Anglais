@@ -33,7 +33,11 @@ def respond(route):
         if requests.count("mock") > 2:
             answer["pass"] = True
     if "Tu es James" in prompt:
-        answer = dict(win="ok",level="B1",fix="fix",next="go",memory="mem",
+        fields = config["responseJsonSchema"]["required"]
+        assert all(k in fields for k in ("vocabulary","understanding","grammar"))
+        answer = dict(vocabulary=dict(band="B2",quote="test answer",note="Observation vérifiable"),
+                      grammar=dict(band="C1",quote="inventé",note="Exemple inventé"),
+                      understanding=dict(band="",quote="",note=""),win="ok",level="B1",fix="fix",next="go",memory="mem",
                       expression="Would",lesson="exp",passes=[True]*4,quiz=[dict(question="A___",a="<hi>",b="b",reason="yes",correct=1)]*3)
     route.fulfill(json={"candidates":[{"content":{"parts":[{"text":json.dumps(answer)}]}}]})
 
@@ -46,7 +50,7 @@ with sync_playwright() as pw:
     def tap(name):
         t.get_by_role("button",name=name,exact=True).tap()
     t.goto("https://example.test/again.html")
-    tap("Démo · Connecter Gemini")
+    tap("Mode local · Connecter Gemini")
     assert t.get_by_label("Voix Live").locator("option").count()==30
     t.fill("#secret","mock")
     tap("Couper le son")
@@ -69,6 +73,8 @@ with sync_playwright() as pw:
     for _ in range(4):
         t.fill("nav input","test answer")
         tap("Envoyer")
+    t.get_by_text("Observation vérifiable", exact=False).wait_for()
+    assert "Exemple inventé" not in t.inner_text("section") and "B2 estimé" not in t.inner_text("section")
     tap("Ouvrir Déclic")
     tap("<hi>")
     tap("Continuer")
@@ -92,7 +98,7 @@ with sync_playwright() as pw:
         t.fill("nav input",value)
         tap("Envoyer")
     tap("Déclic")
-    tap("<hi>")  # Déclic reprend la dernière leçon enregistrée.
+    tap("reading")  # Exercice local sur les goûts.
     tap("Continuer")
     print("Réglages, déconnexion et démo OK")
     assert not errors,errors
