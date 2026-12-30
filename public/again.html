@@ -269,6 +269,9 @@
     .radar {display:block;width:100%;max-width:350px;margin:auto;overflow:visible}
     .legend {color:#2ee5d4;font-size:13px;margin:6px 0}
     .legend span {color:#c9acff}
+    .legend b {color:#ffd166;font-weight:500}
+    .cockpit {font-size:13px;line-height:1.45;color:#d6d4e6;margin:0 auto 12px}
+    .cockpit b {font-weight:600}
     .answers {display:grid;gap:8px;margin:18px 0}
     .answers button {min-height:48px;height:auto;padding:10px;overflow-wrap:anywhere}
     .answers button:active {background:#2ee5d430}
@@ -458,7 +461,13 @@
     <footer></footer>
     <nav></nav>
   </main>
+  <script src="./eloqa-core.js"></script>
   <script>
+    if(!window.EloqaCore){
+      document.getElementById("copy").innerHTML="<h1>Chargement incomplet</h1><p>Le fichier eloqa-core.js est introuvable. Vérifie ta connexion puis recharge la page. Tes bilans sont conservés.</p>";
+      throw Error("eloqa-core.js introuvable");
+    }
+    const Core=window.EloqaCore;
     const $ = (s) => document.querySelector(s),
       c = $("canvas"),
       g = c.getContext("2d"),
@@ -546,6 +555,7 @@
       status = "";
     }
     function go(p) {
+      liveRetry = null;
       if (busy) controller?.abort();
       busy = false;
       stop();
@@ -596,6 +606,7 @@
       let [line,fr,tip]=prompts[rung];
       const prev=turns.at(-1), a=prev?.a||"";
       const guided={line,fr,hint:steps[rung][2],tip,example:steps[rung][3]};
+      if(!prev && rung && logs.length)return {...guided,...Core.opener(opt.name.trim(),logs.length,new Date().getHours(),steps[rung])};
       if(!prev || prev.demo)return guided;
       if(retry){
         const f=localFeedback(prev);
@@ -688,6 +699,13 @@
         support(example,note);
         if(voice&&sound&&current?.example)hearExample();
       };
+      const remember=example=>{
+        const others=[...words.values()].filter(w=>!/[ .]/.test(w)&&w!==example), wrong=others[term.length%others.length], first=term.length%2===0;
+        Core.addTarget(targets,{kind:"word",form:example,said:term,why:"« "+term+" » se dit « "+example+" ».",skill:page?null:rung,
+          quiz:["Comment dire « "+term+" » ?",first?example:wrong,first?wrong:example,"« "+term+" » se dit « "+example+" ».",first?1:2]});
+        save();
+      };
+      if(words.has(keyWord))remember(words.get(keyWord));
       if(words.has(keyWord))return show(words.get(keyWord),"Pour « "+term+" », tu peux dire");
       if(!session)return support("","Je n’ai pas ce mot en mode local. Essaie avec un mot que tu connais, ou utilise cet exemple.");
       busy=true;
@@ -700,6 +718,7 @@
       }catch{}
       if(id!==epoch)return;
       busy=false;
+      if(example)remember(example);
       show(example,note||"Traduction indisponible. Voici un exemple pour ta réponse.");
     }
     function hearExample(){
@@ -813,7 +832,7 @@
     function pace(){
       const last=turns.at(-1), next=Math.min(steps.length-1,rung+(last?.hint?0:1));
       return "Objectif discret : "+steps[rung][4]+". Un mot peut suffire. Après réussite sans aide, amène naturellement cet objectif dans le même fil : "+steps[next][4]+". En cas de difficulté, reste au même niveau et change d’approche. Reformule discrètement une erreur dans ta réponse. "+
-      (liveMode?"Démarre par "+prompts[rung][0]+" Laisse du temps et progresse à son rythme vers "+steps.slice(rung+1).map(x=>x[4]).join(", "):
+      (liveMode?"Démarre par "+(rung&&logs.length?question().line:prompts[rung][0])+" Laisse du temps et progresse à son rythme vers "+steps.slice(rung+1).map(x=>x[4]).join(", "):
       "pass est vrai si le message répond à la réplique précédente. Si besoin d’aide, marque assisted vrai, évite toute nouvelle question et donne un exemple dans hint. Sinon assisted vaut faux. Dans hint donne toujours une réponse anglaise complète plausible, courte et adaptée à ta nouvelle réplique. Dans fr donne le sens en français.");
     }
     function start(target) {
@@ -1113,7 +1132,7 @@
       ["v16", 1, "B1+", "We need to ___ the problem before it gets worse.", "tackle", ["tickle", "tack", "track"], "tackle a problem : s'attaquer à un problème.", ""],
       ["v17", 1, "B1+", "A 'reliable' supplier is one you can ___.", "trust", ["buy", "see", "change"], "reliable : fiable.", ""],
       ["v18", 1, "B1+", "He didn't ___ his promise.", "keep", ["hold", "stay", "make"], "keep a promise : tenir parole.", ""],
-      ["v19", 1, "B1+", "The new tool will ___ our workload.", "reduce", ["rise", "raise", "remove"], "reduce : réduire ; raise/rise : traps.", ""],
+      ["v19", 1, "B1+", "The new tool will ___ our workload.", "reduce", ["rise", "raise", "remove"], "reduce : réduire. rise : augmenter (seul) ; raise : augmenter quelque chose.", ""],
       ["v20", 1, "B1+", "A 'drawback' is a ___ of something.", "disadvantage", ["benefit", "feature", "price"], "drawback : inconvénient.", ""],
       ["v21", 1, "B1+", "To 'run out of' something means to ___.", "have none left", ["escape from it", "manage it", "exercise"], "run out of : ne plus en avoir.", ""],
       ["v22", 1, "B2", "The negotiation reached a ___: neither side would move.", "deadlock", ["handshake", "headline", "benchmark"], "deadlock : impasse.", ""],
@@ -1121,10 +1140,10 @@
       ["v24", 1, "B2", "Sales have ___ since the campaign: they have doubled.", "soared", ["slumped", "stalled", "dipped"], "soar : monter en flèche.", ""],
       ["v25", 1, "B2", "To 'overlook' a detail means to ___ it.", "fail to notice", ["examine closely", "correct", "emphasise"], "overlook : négliger, ne pas voir.", ""],
       ["v26", 1, "B2", "A 'stakeholder' is ___.", "someone with an interest in a project", ["only an investor", "a meeting chair", "a deadline"], "stakeholder : partie prenante.", ""],
-      ["v27", 1, "B2+", "To 'mitigate' a risk means to ___ it.", "reduce its impact", ["ignore it", "transfer it", "measure it"], "mitigate : atténuer.", ""],
+      ["v27", 1, "B2+", "To 'mitigate' a risk means to ___.", "reduce its impact", ["ignore it", "transfer it", "measure it"], "mitigate : atténuer.", ""],
       ["v28", 1, "B2+", "A 'seamless' integration is one that is ___.", "smooth and without disruption", ["very expensive", "partly finished", "temporary"], "seamless : sans rupture.", ""],
-      ["v29", 1, "C1", "To 'leverage' our data means to ___ it.", "use it to advantage", ["store it", "sell it", "hide it"], "leverage : tirer parti de.", ""],
-      ["v30", 1, "C1", "A regulator will 'scrutinise' a merger, meaning it will ___ it.", "examine it very carefully", ["approve it quickly", "announce it", "fund it"], "scrutinise : examiner de près.", ""],
+      ["v29", 1, "C1", "To 'leverage' our data means to ___.", "use it to advantage", ["store it", "sell it", "hide it"], "leverage : tirer parti de.", ""],
+      ["v30", 1, "C1", "A regulator will 'scrutinise' a merger, meaning it will ___.", "examine it very carefully", ["approve it quickly", "announce it", "fund it"], "scrutinise : examiner de près.", ""],
       ["l01", 2, "A2", "When does the meeting start?", "9:30", ["9:00", "10:30", "12:00"], "half past nine = 9h30.", "The meeting starts at half past nine in room twelve."],
       ["l02", 2, "A2", "What does the person want?", "Coffee with milk, no sugar", ["Coffee with milk and sugar", "Black coffee", "Tea with milk"], "No sugar : sans sucre.", "Can I have a coffee with milk, please? No sugar."],
       ["l03", 2, "A2", "Why will the person be late?", "The train is delayed", ["The car broke down", "They overslept", "There is traffic"], "delayed : en retard.", "My train is delayed by twenty minutes, so I will be a bit late."],
@@ -1148,11 +1167,11 @@
       ["l21", 2, "C1", "What is missing in the team?", "Direction", ["Skills", "Time", "Budget"], "not so much X as Y : moins X que Y.", "It is not so much that the team lacks skills as that they lack direction."],
       ["l22", 2, "C1", "What did the client do?", "Renewed despite delays", ["Left because of delays", "Asked for a refund", "Did not answer"], "notwithstanding : malgré.", "Notwithstanding the delays, the client has opted to renew, which tells you something about the relationship."]
     ].map(([id,axis,band,q,answer,other,why,audio])=>({
-      id,axis,q,answer,other,why,audio,level:({A1:1,A2:2,B1:3,B2:4,C1:4})[band.slice(0,2)]
+      id,axis,q,answer,other,why,audio,band,level:Core.levelOf(band)
     }));
     const byId=new Map(bank.map(i=>[i.id,i]));
     const dayKey=(d=new Date())=>[d.getFullYear(),d.getMonth()+1,d.getDate()].join("-");
-    const cleanAnswer=s=>s.toLowerCase().replace(/’/g,"'").replace(/[.,!?]/g,"").trim().replace(/\s+/g," ");
+    const cleanAnswer=Core.normalize;
     let studies=[], studyView="home", heard=null, playing=null;
     const validStudy=r=>r?.study===1 && ["entry","daily"].includes(r.mode) &&
       Number.isFinite(r.time) && typeof r.done==="boolean" && Array.isArray(r.answers) &&
@@ -1177,25 +1196,14 @@
           if(a.skip||byId.get(a.id).axis!==axis||seen.has(a.id)||trials.length===8)continue;
           seen.add(a.id);trials.push(a);
         }
-        let score=null;
-        if(trials.length>=3){
-          score=0;
-          for(let n=1;n<=4;n++){
-            const recent=trials.filter(a=>byId.get(a.id).level>=n).slice(0,3);
-            if(recent.filter(correctItem).length>=2)score=n;
-          }
-        }
+        const score=Core.scoreTrials(trials.map(a=>({level:byId.get(a.id).level,ok:correctItem(a)})));
         return {axis,name,trials,score,ok:trials.filter(correctItem).length};
       });
     }
     function rankAreas(data){
       return data.filter(x=>x.score!==null).sort((a,b)=>a.score-b.score||a.ok/a.trials.length-b.ok/b.trials.length);
     }
-    // Civil days avoid 23/25-hour days at daylight-saving boundaries.
-    function civilDay(time){
-      const d=new Date(time);
-      return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;
-    }
+    const civilDay=Core.civilDay;
     function courseHistory(){
       const base=baseline();
       return base?studies.filter(r=>r.done&&r.time>=base.time&&(r===base||r.mode==="daily")):[];
@@ -1250,8 +1258,8 @@
       const count=new Set(days.map(r=>r.date)).size;
       const start=evidence(true);
       const gains=data.filter(x=>x.score!==null&&start[x.axis].score!==null&&x.score!==start[x.axis].score);
-      let html='<article><small>Ma semaine · 5 min par jour</small><p>'+count+' jour'+(count===1?'':'s')+' de cours depuis le test.</p>';
-      if(gains.length)html+='<p>'+gains.map(x=>x.name+' · '+start[x.axis].score+' → '+x.score+' / 4').join('<br>')+'</p>';
+      let html='<article><small>Ma semaine · '+coursePlan().minutes+' min par jour</small><p>'+count+' jour'+(count===1?'':'s')+' de cours depuis le test.</p>';
+      if(gains.length)html+='<p>'+gains.map(x=>x.name+' · '+Core.cefr(start[x.axis].score)+' → '+Core.cefr(x.score)).join('<br>')+'</p>';
       html+='<details><summary>Mes 7 prochains jours</summary><p>Prévision ajustée après chaque cours. Les erreurs reviennent après 1 jour, puis 3 et 7 jours après chaque rappel réussi.</p>';
       const planned=days.slice();
       for(let j=0;j<7;j++){
@@ -1289,7 +1297,7 @@
         if(j===2&&reminder){plan.push(reminder);continue}
         const recent=x.trials.slice(0,2);
         const up=recent.length===2&&recent.every(correctItem);
-        const target=Math.min(4,Math.max(1,(x.score||1)+(up?1:0)));
+        const target=Math.min(5,Math.max(1,(x.score||1)+(up?1:0)));
         const pool=bank.filter(i=>i.axis===x.axis&&i.id!==example&&i.id!==reminder&&!plan.includes(i.id));
         const cost=i=>{
           const age=history.findIndex(a=>a.id===i.id);
@@ -1305,7 +1313,7 @@
       const axis=schedule[r.answers.length%5];
       const prior=r.answers.filter(a=>byId.get(a.id).axis===axis&&!a.skip);
       const last=prior.at(-1);
-      const level=last?Math.max(1,Math.min(4,byId.get(last.id).level+(correctItem(last)?1:-1))):1;
+      const level=last?Math.max(1,Math.min(5,byId.get(last.id).level+(correctItem(last)?1:-1))):2;
       const old=new Set(studies.filter(x=>x!==r).flatMap(x=>x.queue));
       const pool=bank.filter(i=>i.axis===axis&&!r.queue.includes(i.id));
       const cost=i=>10*Math.abs(i.level-level)+Number(old.has(i.id));
@@ -1379,27 +1387,38 @@
         (!correctItem(a)?'<p>Ta réponse · '+esc(a.text||"Je ne sais pas")+'</p>':'')+
         '<b>'+esc(i.answer)+'</b><p>'+esc(i.why)+'</p></div>';
     }
+    const coursePlan=()=>Core.plan(Number(opt.minutes)||5,opt.energy==="Fatigué");
+    const goalLevel=()=>Core.levelOf(opt.target)||4;
+    // Seules les citations retrouvées dans les réponses de l'élève comptent.
+    function oralProof(r,k){
+      const item=r.report?.[k];
+      if(!r.ai||typeof item?.quote!=="string"||!/^(A1|A2|B1|B2|C1|C2)$/.test(item.band)||!item.note)return null;
+      const mine=personal(r),quote=item.quote.trim();
+      return hasEvidence(mine)&&mine.some(t=>!t.hint&&t.a.trim()===quote&&quote.split(/\s+/).length>=3)?item:null;
+    }
+    const oralEvidence=(initial=false)=>Core.oralRadar(logs,oralProof,initial);
     function radar(data){
-      const point=(k,n)=>{
-        const a=k*Math.PI*2/5-Math.PI/2;
-        return [170+20*n*Math.cos(a),131+20*n*Math.sin(a)].map(Math.round);
+      const all=[...data,...oralEvidence()], first=[...evidence(true),...oralEvidence(true)], n=all.length;
+      const point=(k,v)=>{
+        const a=k*Math.PI*2/n-Math.PI/2;
+        return [180+17*v*Math.cos(a),138+17*v*Math.sin(a)].map(Math.round);
       };
-      let svg='<svg class="radar" viewBox="0 0 340 251" role="img" aria-label="Radar des cinq compétences, détails sous le graphique">';
-      for(let j=1;j<=4;j++)svg+='<polygon fill="none" stroke="#ffffff30" points="'+data.map((x,k)=>point(k,j)).join(" ")+'"/>';
-      data.forEach((x,k)=>{
-        const [u,v]=point(k,4),[a,b]=point(k,6);
-        svg+='<path d="M170 131L'+u+' '+v+'" stroke="#ffffff36"/><text x="'+a+'" y="'+(b+4)+'" text-anchor="middle" fill="#effaff" font-size="14">'+x.name+'</text><text x="'+a+'" y="'+(b+20)+'" text-anchor="middle" fill="#80e9db" font-size="12">'+(x.score===null?"à tester":x.score+"/4")+'</text>';
+      let svg='<svg class="radar" viewBox="0 0 360 280" role="img" aria-label="Radar des neuf compétences, détails sous le graphique">';
+      for(let j=1;j<=5;j++)svg+='<polygon fill="none" stroke="'+(j===goalLevel()?'#ffd166aa" stroke-dasharray="3 3':'#ffffff28')+'" points="'+all.map((x,k)=>point(k,j)).join(" ")+'"/>';
+      all.forEach((x,k)=>{
+        const [u,v]=point(k,5),[a,b]=point(k,6.6);
+        const anchor=a>200?"start":a<160?"end":"middle", tx=anchor==="start"?a-14:anchor==="end"?a+14:a;
+        svg+='<path d="M180 138L'+u+' '+v+'" stroke="#ffffff30"/><text x="'+tx+'" y="'+b+'" text-anchor="'+anchor+'" fill="#effaff" font-size="12">'+(x.short||x.name)+'</text><text x="'+tx+'" y="'+(b+14)+'" text-anchor="'+anchor+'" fill="#80e9db" font-size="11">'+(x.never?"non évaluée":Core.cefr(x.score))+'</text>';
       });
       function plot(set,color,base){
         set.forEach(({score},k)=>{
           if(score===null)return;
-          const [x,y]=point(k,score),next=(k+1)%5;
+          const [x,y]=point(k,score),next=(k+1)%n;
           if(set[next].score!==null)svg+='<line x1="'+x+'" y1="'+y+'" x2="'+point(next,set[next].score)[0]+'" y2="'+point(next,set[next].score)[1]+'" stroke="'+color+'" stroke-width="2" '+(base?'stroke-dasharray="4 4"':'')+'/>';
           svg+='<circle cx="'+x+'" cy="'+y+'" r="'+(base?6:4)+'" stroke="'+color+'" fill="'+(base?"none":color)+'"/>';
         });
       }
-      if(data.every(x=>x.score!==null))svg+='<polygon points="'+data.map(x=>point(x.axis,x.score)).join(" ")+'" fill="#2ee5d41f"/>';
-      plot(evidence(true),"#c9acff",true);plot(data,"#2ee5d4",false);
+      plot(first,"#c9acff",true);plot(all,"#2ee5d4",false);
       return svg+'</svg>';
     }
     function studyPage(footer,tools){
@@ -1439,7 +1458,7 @@
       }
       if(!base||studyView==="intro"||!rankAreas(evidence()).length){
         action("Commencer le test","beginStudy('entry')");
-        return '<small>Premier rendez-vous · 5 à 8 min</small><h1>Où en es-tu <em>vraiment ?</em></h1><article><small>20 situations · 5 compétences</small><p>On commence doucement. Chaque réponse ajuste la difficulté dans sa matière.</p><p>Choisis un mot, lis un message, construis une phrase ou écoute une voix anglaise.</p><p>Un doute ? Dis « Je ne sais pas ». Si le son manque, passe l’écoute. Tu peux faire une pause et revenir.</p></article><p>À la fin, ton radar et ton premier cours personnalisé.</p>'+(base?'<p>Ce nouveau test servira de référence. Tes anciennes séances resteront conservées.</p>':'');
+        return '<small>Premier rendez-vous · 5 à 8 min</small><h1>Où en es-tu <em>vraiment ?</em></h1><article><small>20 situations · 5 compétences</small><p>On commence au niveau A2. Chaque réponse ajuste la difficulté dans sa matière.</p><p>Choisis un mot, lis un message, construis une phrase ou écoute une voix anglaise.</p><p>Un doute ? Dis « Je ne sais pas ». Si le son manque, passe l’écoute. Tu peux faire une pause et revenir.</p></article><p>À la fin, ton radar et ton premier cours personnalisé.</p>'+(base?'<p>Ce nouveau test servira de référence. Tes anciennes séances resteront conservées.</p>':'');
       }
       const data=evidence(), ranked=rankAreas(data), strongest=ranked.at(-1);
       const today=studies.find(r=>r.done&&!r.supplement&&r.mode==="daily"&&r.time>=base.time&&r.date===dayKey());
@@ -1458,23 +1477,24 @@
         action("À moi d’essayer","beginStudy('daily')");
         const error=priority.trials.find(a=>!correctItem(a)&&!plan.includes(a.id));
         const lesson=error?byId.get(error.id):bank.filter(i=>i.axis===target.axis&&!plan.includes(i.id)).sort((a,b)=>Math.abs(a.level-target.level)-Math.abs(b.level-target.level))[0];
-        return '<small>Cours du jour · 5 min</small><h1>'+areas[target.axis]+'</h1><p>Objectif · '+aims[target.axis]+'.</p>'+methodCard(target)+'<article><small>'+(error?"À reprendre ensemble":"Un exemple pour commencer")+'</small>'+
+        return '<small>Cours du jour · '+coursePlan().minutes+' min</small><h1>'+areas[target.axis]+'</h1><p>Objectif · '+aims[target.axis]+'.</p>'+methodCard(target)+'<article><small>'+(error?"À reprendre ensemble":"Un exemple pour commencer")+'</small>'+
           (lesson?'<p>'+esc(lesson.audio||lesson.q)+'</p>'+(error?'<p>Ta réponse · '+esc(error.text||"Je ne sais pas")+'</p>':'')+'<b>'+esc(lesson.answer)+'</b><p>'+esc(lesson.why)+'</p>':'')+
-          '</article><p>Deux essais ciblés, une révision et un exercice pour entretenir tes acquis. Puis on passe à la conversation.</p>'+bridge(oralGoal());
+          '</article><article><small>Ta séance</small><p>'+coursePlan().phases.map(([name,min],k)=>(k+1)+'. '+name+' · '+min+' min').join('<br>')+'</p><p>Deux essais ciblés, une révision et un exercice pour entretenir tes acquis. Puis on passe à la conversation.</p></article>'+bridge(oralGoal());
       }
       action(today?"Cours supplémentaire":"Mon cours du jour","openStudy('lesson')");
       let html='<small>Mon bilan · '+new Date(base.time).toLocaleDateString("fr-FR")+'</small><h1>Mes <em>compétences</em></h1>'+radar(data)+
-        '<div class="legend"><span>○ Départ</span>　● Actuel</div><article><small>Le constat</small><p>'+
+        '<div class="legend"><span>○ Départ</span>　● Actuel　<b>◌ Objectif '+esc(opt.target)+'</b></div><article><small>Le constat</small><p>'+
         (strongest.score>priority.score?'<b>'+strongest.name+'</b> · ton point fort pour le moment. ':'')+
         'Ta priorité en <b>'+areas[target.axis].toLowerCase()+'</b> · '+aims[target.axis]+'.</p>'+
-        '<p>'+priority.ok+' réussites sur '+priority.trials.length+' en '+priority.name.toLowerCase()+'.</p>'+
+        '<p>'+priority.ok+' réussites sur '+priority.trials.length+' en '+priority.name.toLowerCase()+'.'+(priority.score<goalLevel()?' Prochain palier · <b>'+Core.cefr(priority.score+1)+'</b>.':'')+'</p>'+
         (data[2].score===null?btn("Compléter l’écoute","beginStudy('audio')",null,""):'')+'</article>';
       const review=byId.get(plan[2]);
-      html+='<article><small>'+(today?"Demain":"Aujourd’hui")+' · 5 minutes</small><p>1. '+areas[target.axis]+' · '+aims[target.axis]+'.<br>2. Révision · '+aims[review.axis]+'.<br>3. Mise en pratique avec Emma.</p><p>Le prochain cours sera ajusté après tes réponses.</p></article>';
+      html+='<article><small>'+(today?"Demain":"Aujourd’hui")+' · '+coursePlan().minutes+' minutes</small><p>1. '+areas[target.axis]+' · '+aims[target.axis]+'.<br>2. Révision · '+aims[review.axis]+'.<br>3. Mise en pratique avec Emma.</p><p>Le prochain cours sera ajusté après tes réponses.</p></article>';
       html+=weekReport(today,data);
       if(today)html+=bridge(today.target)+btn("Pratiquer avec Emma","retrySkill("+today.target+")",null,"");
-      html+='<article><small>Les preuves</small>'+data.map(x=>'<details><summary>'+x.name+' · '+(x.score===null?"à tester":x.ok+"/"+x.trials.length+" réussis")+'</summary>'+x.trials.map(studyDetail).join("")+'</details>').join("")+
-        '<details><summary>Comment lire le radar ?</summary><p>4 paliers internes, des bases aux nuances. Sur les 8 derniers exercices distincts par axe, il faut au moins 3 réponses et 2 réussites parmi les 3 dernières au palier visé ou au-dessus. 0 signifie que les bases restent à confirmer. Un axe vide manque de données.</p><p>Les exercices revus comptent comme entraînement. Ce bilan indicatif ne mesure ni la prononciation ni un niveau CECRL certifié.</p></details></article>';
+      html+='<article><small>Les preuves</small>'+data.map(x=>'<details><summary>'+x.name+' · '+(x.score===null?"à tester":Core.cefr(x.score)+" · "+x.ok+"/"+x.trials.length+" réussis")+'</summary>'+x.trials.map(studyDetail).join("")+'</details>').join("")+
+        oralEvidence().map(x=>'<details><summary>'+x.name+' · '+(x.never?"non évaluée":Core.cefr(x.score))+'</summary><p>'+x.about+'.</p>'+(x.never?'':x.proofs.length?x.proofs.map(p=>'<div class="proof"><small>'+p.band+' estimé</small><p>« '+shortQuote(p.quote)+' »</p><p>'+esc(p.note)+'</p></div>').join(""):'<p>Se remplit après une conversation avec Gemini comptant au moins trois phrases variées sans aide.</p>')+'</details>').join("")+
+        '<details><summary>Comment lire le radar ?</summary><p>5 paliers, de A1 à C1. Sur les 8 derniers exercices distincts par axe, il faut au moins 3 réponses et 2 réussites sur les 3 dernières qui renseignent ce palier. Une réussite compte aussi pour les paliers du dessous, un échec pour ceux du dessus. « Bases » signifie que A1 reste à confirmer. Un axe vide manque de données.</p><p>Les axes de conversation reprennent les 3 dernières estimations de James appuyées sur une phrase exacte.</p><p>Les exercices revus comptent comme entraînement. Ce bilan indicatif est une estimation. Il ne mesure ni la prononciation ni un niveau CECRL certifié.</p></details></article>';
       return html+btn("Refaire le test","openStudy('intro')",null,"");
     }
 
@@ -1494,6 +1514,9 @@
     } catch {
       local = false;
     }
+    // Stockage séparé : le format des bilans reste lisible par les versions précédentes.
+    let targets=[];
+    try{targets=Core.cleanTargets(JSON.parse(localStorage.againTargets||"[]"))}catch{}
     const defaults = {
       name: "Xavier",
       accent: "en-GB",
@@ -2005,7 +2028,7 @@
       }
       const course=courseHistory().find(r=>r.mode==="daily"&&!r.supplement);
       return {dailyPractice:course?{focus:aims[byId.get(course.queue[0]).axis],goal:steps[course.target][4],support:course.answers.filter(correctItem).length<3}:null,skills:skills.filter(x=>x.alone+x.help+x.retry),
-        revisions:dueRecords().slice(0,3).map(r=>r.report.expression)};
+        revisions:[...new Set([...Core.dueTargets(targets).slice(0,3).map(t=>t.form),...dueRecords().slice(0,3).map(r=>r.report.expression)])]};
     }
     function context() {
       const profile = Object.fromEntries(
@@ -2120,9 +2143,12 @@
         voice,
       });
       current = null;
+      if(!demo&&!turns.at(-1).hint&&Core.noticeUse(targets,value))save();
       if(!session){
         const turn=turns.at(-1);
         const pass=demo||acceptsLocal(turn);
+        const f=pass?null:localFeedback(turn);
+        if(f?.kind==="fix"){Core.addTarget(targets,{kind:"error",form:f.better,said:turn.a,why:f.why,quiz:f.quiz,skill:turn.skill});save()}
         turn.result=demo?"exemple":turn.hint?"avec indice":"entraînement";
         if(pass&&(!turn.hint||turn.followedModel))rung=Math.min(steps.length-1,rung+1);
         if((opt.length && turns.length>=opt.length)||turns.length>=40)return finish();
@@ -2391,21 +2417,55 @@
       if(a.mute){for(const node of a.sources)node.stop();a.until=0;}
       liveUI();
     }
-    async function openStream() {
+    // AudioWorklet quand il existe, sinon l'ancien traitement.
+    async function captureMic(audio,mic,send){
+      const input=audio.createMediaStreamSource(mic);
+      if(audio.audioWorklet&&window.AudioWorkletNode){
+        const url=URL.createObjectURL(new Blob(["registerProcessor('eloqa-mic',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}process(i){const c=i[0][0];if(c)for(const v of c){this.b[this.n++]=v;if(this.n===2048){this.port.postMessage(this.b);this.n=0}}return true}})"],{type:"text/javascript"}));
+        try{
+          await audio.audioWorklet.addModule(url);
+          const node=new AudioWorkletNode(audio,"eloqa-mic",{numberOfOutputs:0});
+          node.port.onmessage=e=>send(e.data);
+          input.connect(node);
+          return {disconnect(){node.port.onmessage=null;input.disconnect()}};
+        }catch{}finally{URL.revokeObjectURL(url)}
+      }
+      const node=audio.createScriptProcessor(2048,1,1);
+      node.onaudioprocess=e=>send(e.inputBuffer.getChannelData(0));
+      input.connect(node);node.connect(audio.destination);
+      return {disconnect(){node.onaudioprocess=null;input.disconnect();node.disconnect()}};
+    }
+    let liveRetry=null;
+    async function openStream(resume=null) {
       let a = (streamSession = {
         question: "",
         answer: "",
-        state: "Connexion",
-        mute: false,
+        state: resume ? "Reconnexion" : "Connexion",
+        mute: !!resume?.mute,
+        handle: resume?.handle || null,
+        attempt: resume?.attempt || 0,
         sources: new Set(),
         until: 0,
       });
       busy = true;
       draw();
       liveUI();
-      function fail(reason) {
+      function fail(reason, retry = false) {
         if (streamSession !== a) return;
         endStream();
+        // Une session qui a tenu 30 s remet le compteur à zéro. Le micro coupé le reste.
+        const attempt = a.ready && Date.now()-a.ready > 30000 ? 1 : a.attempt+1;
+        if (retry && a.handle && attempt <= 2 && navigator.onLine && !document.hidden) {
+          const token = liveRetry = {};
+          draw();
+          setTimeout(() => {
+            if (liveRetry !== token) return;
+            liveRetry = null;
+            if (document.hidden) { busy=false; failure="Live interrompu. Reprends en mode classique."; draw(); return; }
+            openStream({ handle:a.handle, attempt, mute:a.mute });
+          }, 1200);
+          return;
+        }
         busy = false;
         failure = typeof reason==="string" ? reason : "Live indisponible. Essaie le mode classique.";
         draw();
@@ -2439,41 +2499,10 @@
             encodeURIComponent(key),
         ));
         clearTimeout(a.timer);a.timer = setTimeout(()=>fail("Le serveur Live ne répond pas."),20000);
-        ws.onclose = event=>fail(event.code===1008?"Accès Live refusé. Vérifie le modèle Live et les droits du projet.":undefined);
+        ws.onclose = event=>fail(event.code===1008?"Accès Live refusé. Vérifie le modèle Live et les droits du projet.":undefined,event.code!==1008);
         ws.onopen = () =>
           ws.send(
-            JSON.stringify({
-              setup: {
-                model: "models/" + opt.liveModel,
-                generationConfig: {
-                  responseModalities: ["AUDIO"],
-                  speechConfig: {
-                    languageCode:opt.accent,
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: opt.liveVoice },
-                    },
-                  },
-                },
-                systemInstruction: {
-                  parts: [
-                    {
-                      text:
-                        context() +
-                        companion +
-                        (page ? stories[scene + 1][1] : pace()),
-                    },
-                  ],
-                },
-                inputAudioTranscription: {},
-                outputAudioTranscription: {},
-                realtimeInputConfig: {
-                  automaticActivityDetection: {
-                    silenceDurationMs: opt.silence,
-                    startOfSpeechSensitivity: opt.sensitivity,
-                  },
-                },
-              },
-            }),
+            JSON.stringify(Core.liveSetup(opt,context()+companion+(page?stories[scene+1][1]:pace()),a.handle)),
           );
         ws.onmessage = async (e) => {
           try {
@@ -2481,19 +2510,16 @@
               typeof e.data === "string" ? e.data : await e.data.text(),
             );
             if (streamSession !== a) return;
-            if(data.goAway)return fail("Google termine la session Live. Tes réponses sont conservées pour continuer en classique.");
+            const update=data.sessionResumptionUpdate;
+            if(update?.resumable&&update.newHandle)a.handle=update.newHandle;
+            if(data.goAway)return fail("Google termine la session Live. Tes réponses sont conservées pour continuer en classique.",true);
             if(data.error)return fail(geminiError(data.error.code,data));
             if (data.setupComplete) {
               clearTimeout(a.timer);
-              let input = audio.createMediaStreamSource(mic),
-                processor = a.processor = audio.createScriptProcessor(2048, 1, 1);
-              input.connect(processor);
-              processor.connect(audio.destination);
-              processor.onaudioprocess = (event) => {
+              const capture = await captureMic(audio, mic, (floats) => {
                 if (a.mute || ws.readyState !== 1 || ws.bufferedAmount > 100000)
                   return;
-                let floats = event.inputBuffer.getChannelData(0),
-                  pcm = new Int16Array(floats.length);
+                let pcm = new Int16Array(floats.length);
                 let peak=0;
                 for(let i=0;i<floats.length;i+=8)peak=Math.max(peak,Math.abs(floats[i]));
                 a.level=Math.min(1,peak*4);
@@ -2511,10 +2537,13 @@
                     },
                   }),
                 );
-              };
-              ws.send(
+              });
+              if (streamSession !== a) { capture.disconnect(); return; }
+              a.processor = capture;
+              a.ready = Date.now();
+              if (!resume) ws.send(
                 JSON.stringify({
-                  realtimeInput: { text: page?"Start the conversation now.":"Start with: "+prompts[rung][0] },
+                  realtimeInput: { text: page?"Start the conversation now.":"Start with: "+(rung&&logs.length?question().line:prompts[rung][0]) },
                 }),
               );
               a.state = "En direct";
@@ -2608,6 +2637,8 @@
       if (!file) return;
       try {
         let list = JSON.parse(await file.text());
+        const saved = Array.isArray(list) ? list.filter(r=>Array.isArray(r?.eloqaTargets)).flatMap(r=>r.eloqaTargets) : [];
+        if (Array.isArray(list)) list = list.filter(r=>!Array.isArray(r?.eloqaTargets));
         if (
           !Array.isArray(list) ||
           !list.every(
@@ -2633,6 +2664,7 @@
         studies.sort((a,b)=>b.time-a.time);
         logs.push(...added.filter(r=>!validStudy(r)));
         logs.sort((a,b)=>(b.time||0)-(a.time||0));
+        targets=Core.cleanTargets([...targets,...saved]);
         save();
         if(!warned)alert(added.length + " bilans importés");
       } catch {
@@ -2731,7 +2763,7 @@
     function exportLogs() {
       let a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify(archive(), null, 2)], { type: "application/json" }),
+        new Blob([JSON.stringify(targets.length?[...archive(),{eloqaTargets:targets}]:archive(), null, 2)], { type: "application/json" }),
       );
       a.download = "again-bilans.json";
       a.click();
@@ -2816,6 +2848,8 @@
         localStorage.againPrefs = JSON.stringify(opt);
         if (opt.keep) localStorage.againLogs = JSON.stringify(archive());
         else localStorage.removeItem("againLogs");
+        if (opt.keep) localStorage.againTargets = JSON.stringify(targets);
+        else localStorage.removeItem("againTargets");
         localStorage.againRate = rate;
         localStorage.againSound = sound;
         warned=false;
@@ -2829,6 +2863,7 @@
     function finish() {
       if (step < 0) return;
       if (history.state?.emmaSession) history.back();
+      liveRetry = null;
       if (streamSession) {
         endStream();
         busy = false;
@@ -2897,6 +2932,13 @@
       "M4 16L16 4l4 4L8 20H4ZM13 7l4 4",
       "M3 7h5m5 0h8M3 17h10m5 0h3M8 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
     );
+    function cockpit(){
+      const ranked=rankAreas(evidence()), focus=byId.get(dailyPlan()[0]), due=Core.dueTargets(targets).length;
+      const parts=[];
+      if(ranked.length&&focus)parts.push("Cap "+esc(opt.target)+" · estimé <b>"+Core.cefr(Math.round(ranked.reduce((n,x)=>n+x.score,0)/ranked.length*2)/2)+"</b>","Priorité · <b>"+areas[focus.axis]+"</b>");
+      if(due)parts.push(due+" rappel"+(due>1?"s":"")+" dans Déclic");
+      return parts.length?'<div class="cockpit">'+parts.join("<br>")+"</div>":"";
+    }
     function draw() {
       const field = document.querySelector("nav input[name=answer]");
       const draft = field && current && !busy && step>=0 ? field.value : "";
@@ -2982,7 +3024,7 @@
       if(!live && !page){
         const target=position(!!key);
         const doneToday=studies.some(r=>r.done&&!r.supplement&&r.time>=baseline()?.time&&r.date===dayKey()&&r.mode==="daily");
-        html='<button class="daily" onclick="openStudy()">'+(draftStudy()?"Reprendre ma séance":!baseline()?"Test d’entrée · 5 à 8 min":doneToday?"Cours terminé · Mon radar":"Mon cours du jour · 5 min")+ '<span aria-hidden="true">　›</span></button>'+html;
+        html='<button class="daily" onclick="openStudy()">'+(draftStudy()?"Reprendre ma séance":!baseline()?"Test d’entrée · 5 à 8 min":doneToday?"Cours terminé · Mon radar":"Mon cours du jour · "+coursePlan().minutes+" min")+ '<span aria-hidden="true">　›</span></button>'+cockpit()+html;
         if(baseline()&&!doneToday&&!draftStudy())html=html.replace('openStudy()', "openStudy('lesson')");
         html=html.replace(/<p>.*?<\/p>/, "<p>"+(key&&opt.realtime?"Live · micro en continu<br>":"")+(!baseline()&&!draftStudy()?"Ton test prépare ton premier cours.":target?"On reprend doucement · "+steps[target][4]:"On commence par ton prénom.")+"</p>");
       }
@@ -3025,6 +3067,7 @@
       }
       if (page == 3) {
         lesson ??=
+          targetLesson() ||
           dueRecords()[0]?.report ||
           (logs[0] && lessonFor(logs[0])) || logs.find(r=>r.report)?.report;
         let q = (lesson?.quiz || quizData)[quiz];
@@ -3163,6 +3206,11 @@
       }
     }
     draw();
+    function targetLesson(){
+      const target=Core.dueTargets(targets)[0];
+      return target?{expression:target.form,lesson:target.kind==="word"?"Un mot que tu as cherché.":"Une phrase à reprendre. Tu avais dit « "+target.said+" ».",
+        quiz:[target.quiz],retrySkill:target.skill??undefined,target}:null;
+    }
     function markMiss(record){
       if(!record)return;
       record.reviews=0;
@@ -3173,6 +3221,11 @@
     function advance() {
       quiz++;
       if (lesson && quiz === lesson.quiz.length) {
+        if(lesson.target&&!lesson.scored){
+          lesson.scored=true;
+          Core.reviewTarget(targets,lesson.target,!lesson.missed);
+          save();
+        }
         let r = logs.find((r) => r.report === lesson);
         if (r) {
           if(r.retry){
@@ -3192,6 +3245,7 @@
       if (confirm("Effacer tous les bilans ?")) {
         logs = [];
         studies = [];
+        targets = [];
         lesson = null;
         index = -1;
         save();
@@ -3201,6 +3255,7 @@
     function check(i) {
       let correct = i == (lesson ? lesson.quiz[quiz][4] : [1, 2, 1][quiz]);
       if(correct && opt.motion && !reduced.matches)$("#feedback").animate?.([{color:"#FFD166"},{color:"#2EE5D4"}],950);
+      if(!correct && lesson?.target)lesson.missed=true;
       if(!correct && lesson)markMiss(logs.find(r=>r.report===lesson));
       $("#feedback").textContent =
         (correct ? "Exact ! " : "Réessaie. ") +
@@ -3284,7 +3339,7 @@
       const phase=voicePhase(ms);
       const still=reduced.matches||!opt.motion;
       if(still && c.dataset.phase===phase && frame.fixed)return;
-      if(!still && ms-last<(phase==="idle"?65:40))return;
+      if(!still && ms-last<(phase==="idle"?120:40))return;
       last=ms;
       frame.fixed=still;
       c.dataset.phase=phase;

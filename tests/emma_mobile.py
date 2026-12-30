@@ -12,6 +12,9 @@ requests = []
 def respond(route):
     req = route.request
     if "googleapis.com" not in req.url:
+        name = req.url.split("?")[0].rsplit("/", 1)[-1]
+        if name.endswith(".js"):
+            return route.fulfill(content_type="text/javascript", body=Path("public", name).read_text())
         return route.fulfill(content_type="text/html", body=html)
     token = req.headers["x-goog-api-key"]
     requests.append(token)

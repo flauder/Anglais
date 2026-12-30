@@ -44,7 +44,9 @@ V18 : Dialogue du jour (conversation libre uniquement orale avec Emma, sur tous 
 
 ## Édition Emma
 
-[Ouvrir Emma sur GitHub Pages](https://flauder.github.io/Anglais/again.html) · [Code autonome](public/again.html)
+[Ouvrir Emma sur GitHub Pages](https://flauder.github.io/Anglais/again.html) · [Code](public/again.html)
+
+`public/eloqa-core.js` contient les calculs de niveau, la mémoire des erreurs et la configuration Live. Il doit rester à côté de `public/again.html`. Tests : `npm test`, puis `python tests/emma_*.py`.
 
 Cette édition parallèle conserve ses propres bilans. La V18 reste disponible à la racine et sa progression est inchangée. Vite copie public/again.html dans dist. Pour une publication directe depuis la branche, again.html redirige vers le même fichier source.
 

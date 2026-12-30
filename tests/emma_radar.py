@@ -44,7 +44,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
                 hit('Je ne sais pas')
             else:
                 hit(i['answer'])
-        assert t.evaluate('evidence().map(x=>x.score)') == [3,0,None,3,3]
+        assert t.evaluate('evidence().map(x=>x.score)') == [4,0,None,4,4]
         assert t.evaluate('byId.get(dailyPlan()[0]).axis===1 && !dailyPlan().includes(evidence()[1].trials[0].id)')
         t.wait_for_timeout(500)
         t.screenshot(path=f'/tmp/radar-{w}.png')
