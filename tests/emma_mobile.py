@@ -29,7 +29,7 @@ def respond(route):
     if "Tu es Emma" in prompt:
         assert "pass" in config["responseJsonSchema"]["required"]
         # First fixture deliberately omits the verdict.
-        answer = dict(line="Where would you go?",fr="Où irais-tu ?",hint="I'd go...")
+        answer = dict(line="I love the mountains. Your turn.",fr="Où irais-tu ?",hint="I'd go...")
         if requests.count("mock") > 2:
             answer["pass"] = True
     if "Tu es James" in prompt:
@@ -68,9 +68,10 @@ with sync_playwright() as pw:
     assert requests.count("mock")==1
     tap("Parler avec Emma")
     t.fill("nav input","draft")
-    tap("Indice")
+    tap("Aide-moi")
     assert t.input_value("nav input")=="draft"
-    for _ in range(4):
+    for turn in range(4):
+        if turn == 1: t.get_by_text("I love the mountains. Your turn.",exact=True).wait_for()
         t.fill("nav input","test answer")
         tap("Envoyer")
     t.get_by_text("Observation vérifiable", exact=False).wait_for()

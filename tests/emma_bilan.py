@@ -76,7 +76,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert "I like swimming" in section()
         hit("Emma")
         hit("Parler avec Emma")
-        hit("Indice")
+        hit("Aide-moi")
         for phrase in ("Swimming", "Swimming", "I usually go for a walk", "Yesterday I went to the park"):
             send(phrase)
         assert logs()[0]["nextStep"] == 5, logs()[0]

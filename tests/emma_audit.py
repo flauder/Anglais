@@ -38,7 +38,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         hit("Fermer")
         hit("Parler avec Emma")
         for value, expected in [("I like", "your name"), ("I swim", "your name"),
-                                ("Sam", "your name"), ("In Lyon", "do you live")]:
+                                ("Sam", "call me Emma"), ("In Lyon", "do you live")]:
             assert expected in t.inner_text("section")
             t.fill("nav input", value)
             hit("Envoyer")
@@ -62,7 +62,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         t.context.set_offline(True)
         t.reload(wait_until="domcontentloaded")
         hit("Parler avec Emma")
-        assert "like doing" in t.inner_text("section")
+        assert "your name" in t.inner_text("section")  # Réviser le prénom après aide
         assert len(logs()) == 52 and not errors, errors
         print(w, "révision, historique et démarrage hors ligne OK")
         t.context.close()
