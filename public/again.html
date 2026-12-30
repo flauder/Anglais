@@ -502,7 +502,10 @@
         "I think I could…",
       ],
     ];
+    let paused=false, quietTimer, voiceTimer, retries=0;
     function stop() {
+      clearTimeout(quietTimer);
+      clearTimeout(voiceTimer);
       epoch++;
       rec?.abort();
       rec = null;
@@ -527,6 +530,8 @@
     function start() {
       if (step >= 0) return;
       if (!history.state?.emmaSession) history.pushState({ emmaSession: true }, "");
+      paused=false;
+      retries=0;
       demoReadyAt = 0;
       session = !!key;
       current = null;
@@ -543,6 +548,8 @@
       stop();
       let id = epoch;
       draw();
+      retries=0;
+      if(paused){status="En pause";draw();return;}
       if (sound && speech) {
         let u = new SpeechSynthesisUtterance(
           session
@@ -556,16 +563,37 @@
         u.rate = rate * (step == 2 && opt.slow ? 0.87 : 1);
         status = "Emma parle";
         draw();
-        u.onend = u.onerror = (e) => {
-          if (epoch == id) {
-            if (opt.auto && e.type === "end" && !document.querySelector("nav input")?.value) return listen();
-            status = "À toi de parler";
-            draw();
+        const done = () => {
+          if(epoch!==id)return;
+          clearTimeout(voiceTimer);
+          u.onend=u.onerror=null;
+          if(opt.handsFree && !paused && !document.hidden && !typing()){
+            voiceTimer=setTimeout(()=>{if(epoch===id && !typing() && !document.hidden)listen()},180);
+          } else if(!typing()){
+            status="À toi de parler";draw();
           }
         };
-        speech.speak(u);
+        u.onend=u.onerror=done;
+        voiceTimer=setTimeout(()=>{if(epoch===id){done();speech.cancel()}},Math.max(15000,u.text.length*180));
+        try{speech.speak(u)}catch{done()}
+      }else if(sound && opt.handsFree && !document.hidden && !typing())listen();
+    }
+    function typing(){
+      const input=document.querySelector("nav input");
+      return input && (input.value || input===document.activeElement);
+    }
+    function pauseTurn(){
+      if(paused){
+        paused=false;retries=0;listen();
+      }else{
+        paused=true;stop();status="En pause";draw();
       }
     }
+    document.addEventListener("visibilitychange",()=>{
+      if(!document.hidden || step<0)return;
+      if(streamSession){if(!streamSession.mute)toggleMic();return}
+      if(!paused)pauseTurn();
+    });
     function reply(simple, text) {
       // Un double appui ne doit pas répondre à la question suivante.
       if (!text) {
@@ -594,43 +622,60 @@
       play();
     }
     function listen() {
-      if (rec) {
-        rec.stop();
-        return;
-      }
+      if(step<0 || busy || document.hidden || streamSession)return;
+      if(rec){rec.stop();return}
       stop();
-      let R = window.SpeechRecognition || window.webkitSpeechRecognition,
-        id = epoch;
-      if (R)
-        try {
-          rec = new R();
-          rec.lang = opt.accent;
-          rec.onresult = (e) => {
-            if (id === epoch)
-              session
-                ? submitText(e.results[0][0].transcript, true)
-                : reply(
-                    e.results[0][0].transcript.split(/\s+/).length < 5,
-                    e.results[0][0].transcript,
-                  );
-          };
-          rec.onerror = rec.onend = (event) => {
-            if (id === epoch) {
-              rec = null;
-              ++epoch;
-              status = event.error==="not-allowed" ? "Autorise le micro dans ton navigateur" : event.error==="network" ? "Dictée indisponible · vérifie le réseau" : "Aucune voix détectée · réessaie";
-              draw();
-            }
-          };
-          rec.start();
-          if (opt.vibrate) navigator.vibrate?.(35);
-          status = "Je t’écoute…";
-          draw();
+      paused=false;
+      const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+      const id=epoch;
+      let text="", ended=false;
+      const send=()=>{
+        if(id!==epoch || !text || paused || document.hidden)return;
+        if(session)submitText(text,true);
+        else reply(text.split(/\s+/).length<5,text);
+      };
+      function closeTurn(error){
+        if(id!==epoch || ended)return;
+        ended=true;
+        clearTimeout(quietTimer);
+        rec=null;
+        if(text && (!error || error==="no-speech"))return send();
+        const silent=!error || error==="no-speech";
+        if(silent && opt.handsFree && !paused && retries++<2 && !typing() && !document.hidden){
+          status="Prends ton temps…";draw();
+          quietTimer=setTimeout(()=>{if(id===epoch&&!typing())listen()},450);
           return;
-        } catch {}
-      rec = null;
-      status = "Micro indisponible · utilise le clavier";
-      draw();
+        }
+        ++epoch;
+        status=error==="not-allowed"||error==="service-not-allowed"?"Autorise le micro dans ton navigateur":
+          error==="network"?"Dictée indisponible · vérifie le réseau":
+          silent?"Aucune voix détectée · touche le micro":"Micro indisponible";
+        draw();
+      }
+      if(!R)return closeTurn("unsupported");
+      try{
+        const mic=rec=new R();
+        mic.lang=opt.accent;
+        mic.continuous=opt.handsFree;
+        mic.interimResults=opt.handsFree;
+        mic.onresult=e=>{
+          if(id!==epoch||ended)return;
+          const results=Array.from(e.results);
+          text=results.filter(r=>r.isFinal!==false).map(r=>r[0].transcript.trim()).join(" ").trim();
+          clearTimeout(quietTimer);
+          if(!text || results.some(r=>r.isFinal===false))return;
+          if(!opt.handsFree)return send();
+          quietTimer=setTimeout(send,opt.turnDelay);
+        };
+        mic.onspeechstart=()=>{if(id===epoch)clearTimeout(quietTimer)};
+        mic.onspeechend=()=>{if(id===epoch && text){clearTimeout(quietTimer);quietTimer=setTimeout(send,opt.turnDelay)}};
+        mic.onerror=e=>closeTurn(e.error);
+        mic.onend=()=>closeTurn();
+        mic.start();
+        if(opt.vibrate)navigator.vibrate?.(35);
+        status="Je t’écoute…";
+        draw();
+      }catch{closeTurn("unsupported")}
     }
     const examples = [
       [
@@ -671,7 +716,8 @@
       pitch: 1,
       volume: 1,
       slow: true,
-      auto: false,
+      handsFree: true,
+      turnDelay: 1100,
       level: "auto",
       tips: false,
       sub: true,
@@ -732,7 +778,8 @@
             [0.25, 0.5, 0.75, 1],
             ["25 %", "50 %", "75 %", "100 %"],
           ],
-          ["auto", "Micro après la voix"],
+          ["handsFree", "Mains libres"],
+          ["turnDelay", "Pause avant envoi", [750,1100,1800,2500], ["0,75 s","1,1 s","1,8 s","2,5 s"]],
           ["vibrate", "Vibration au démarrage du micro"],
         ],
       ],
@@ -847,8 +894,8 @@
           [
             "length",
             "Réponses par échange",
-            [2, 4, 8, 15, 40],
-            ["2", "4", "8", "15", "40"],
+            [2, 4, 8, 15, 40, 0],
+            ["2", "4", "8", "15", "40", "Jusqu’à Quitter"],
           ],
         ],
       ],
@@ -1221,7 +1268,7 @@
         voice,
       });
       current = null;
-      if (turns.length >= opt.length) finish();
+      if (opt.length && turns.length >= opt.length) finish();
       else nextAI();
     }
     const pending = new Set(),
@@ -1347,6 +1394,7 @@
       let a = streamSession;
       a.mute = !a.mute;
       a.mic?.getAudioTracks().forEach((t) => (t.enabled = !a.mute));
+      if(a.mute){for(const node of a.sources)node.stop();a.until=0;}
       liveUI();
     }
     async function openStream() {
@@ -1493,7 +1541,7 @@
                 });
                 a.answer = "";
                 a.question = "";
-                if (turns.length >= opt.length) {
+                if (opt.length && turns.length >= opt.length) {
                   finish();
                   return;
                 }
@@ -1503,7 +1551,7 @@
               liveUI();
             }
             for (let part of d.modelTurn?.parts || []) {
-              if (!part.inlineData?.data) continue;
+              if (a.mute || !part.inlineData?.data) continue;
               let pcm = new Int16Array(
                 Uint8Array.from(atob(part.inlineData.data), (v) =>
                   v.charCodeAt(0),
@@ -1914,6 +1962,9 @@
             "",
           );
       }
+      if (!live && page<2 && !(key&&opt.realtime) && sound){
+        html+='<div><button style="color:var(--a)" aria-pressed="'+opt.handsFree+'" onclick="pref(\'handsFree\',!opt.handsFree);draw()">'+(opt.handsFree?'Mains libres · micro automatique':'Micro manuel')+'</button></div>';
+      }
       if (page >= 2) f.innerHTML = "";
       if (page == 2) {
         let r = logs[index];
@@ -2078,7 +2129,7 @@
           (opt.translation
             ? "<p>" + fr[page == 1 ? scene + 1 : 0][step] + "</p>"
             : "") +
-          btn("Réécouter", "sound=true;play()", 7) +
+          btn("Réécouter", "paused=false;sound=true;play()", 7) +
           " " +
           btn("Indice", "help=!help;used=true;draw()", null, "round") +
           (help ? "<p id=hint>" + s[3 + step * 2] + "</p>" : "");
@@ -2113,18 +2164,22 @@
             esc(status || "À toi de parler") +
             " · " +
             (turns.length + 1) +
-            " / " +
-            opt.length +
+            (opt.length ? " / "+opt.length : "") +
             "</small><h1>" +
             esc(opt.sub || !sound || !speech ? current.line : "Écoute Emma…") +
             "</h1>" +
             (opt.translation ? "<p>" + esc(current.fr) + "</p>" : "") +
-            btn("Réécouter", "sound=true;play()", 7) +
+            btn("Réécouter", "paused=false;sound=true;play()", 7) +
             btn("Indice", "help=!help;used=true;draw()") +
             (help ? "<p>" + esc(current.hint) + "</p>" : "");
           n.innerHTML =
             '<form onsubmit="event.preventDefault();submitText(this.elements.answer.value)"><input name=answer placeholder="Répondre au clavier…" maxlength=1500 required><button>Envoyer</button></form>';
         }
+      }
+      if(live && !busy && !failure && !streamSession){
+        if(paused)f.innerHTML=btn("Reprendre","pauseTurn()",null,"round");
+        else if(rec && opt.handsFree)f.innerHTML=btn("Pause","pauseTurn()",null,"round");
+        else if(opt.handsFree && sound)f.innerHTML+=btn("Pause","pauseTurn()",null,"round");
       }
       $("#copy").innerHTML = html;
       if(oldConnection && !refreshConnection){
@@ -2133,6 +2188,13 @@
       }
       refreshConnection=false;
       const input = document.querySelector("nav input[name=answer]");
+      if(input)input.addEventListener("focus",()=>{
+        if(rec || status==="Emma parle" || status==="Prends ton temps…"){
+          stop();
+          document.querySelector("#copy small").textContent="Réponse au clavier";
+          f.innerHTML=btn("Parler","listen()",3,"pill");
+        }
+      });
       if(input && draft){
         input.value=draft;
         if(writing) input.focus({preventScroll:true});
