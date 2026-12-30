@@ -4,15 +4,16 @@
     name="viewport"
     content="width=device-width,initial-scale=1,viewport-fit=cover"
   /><link rel="manifest" href="./emma.webmanifest">
-  <link rel="apple-touch-icon" href="./icon-192.png">
-  <meta name="theme-color" content="#0c0c14">
+  <link rel="icon" href="./eloqa-192.png">
+  <link rel="apple-touch-icon" href="./eloqa-192.png">
+  <meta name="theme-color" content="#070B19">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Emma">
-  <title>again. — Emma</title>
+  <meta name="apple-mobile-web-app-title" content="Eloqa">
+  <title>Eloqa — Anglais avec Emma</title>
   <style>
     #install {color:var(--a);font-size:14px;padding:0 9px;border:1px solid #ffffff25}
     .live #install, #install[hidden]{display:none}
-    #how {width:min(90vw,365px);background:#19172b;color:white;border:1px solid #ffffff24;border-radius:26px;padding:24px;--a:#c7baff}
+    #how {width:min(90vw,365px);background:#19172b;color:white;border:1px solid #ffffff24;border-radius:26px;padding:24px;--a:#2EE5D4}
     #how::backdrop {background:#080713bc}
     #how p {margin:16px 0}
     @media(max-width:350px){header strong{font-size:23px}header #tools{gap:2px}}
@@ -22,7 +23,7 @@
     }
     body {
       margin: 0;
-      background: #05060a;
+      background: #050914;
       color: #faf8ff;
       font: 16px system-ui;
       display: grid;
@@ -35,11 +36,11 @@
       display: flex;
       flex-direction: column;
       background:
-        radial-gradient(ellipse at 50% 34%, #201c40, transparent 58%), #0c0c14;
+        radial-gradient(ellipse at 50% 34%, #102e48, transparent 58%), #070B19;
       padding: max(16px, env(safe-area-inset-top)) 23px
         max(10px, env(safe-area-inset-bottom));
       overflow: hidden;
-      --a: #c4b5ff;
+      --a: #2EE5D4;
     }
     @media (min-width: 480px) {
       main {
@@ -79,7 +80,8 @@
     button:hover {
       background: #ffffff16;
     }
-    svg {
+    header > svg { width:clamp(72px,23vw,100px);height:auto; }
+    button svg {
       width: 23px;
       height: 23px;
       vertical-align: middle;
@@ -103,7 +105,7 @@
       width: min(100%, 43dvh);
       aspect-ratio: 1;
       flex: none;
-      filter: drop-shadow(0 0 23px #826aff44);
+      filter: drop-shadow(0 0 23px #A855F733);
       margin: -2vh 0;
       transition: 0.6s;
       pointer-events: none;
@@ -376,7 +378,7 @@
     }
   .setup a{display:block;color:var(--a);font-weight:600;padding:11px 0;text-underline-offset:4px}.setup label{display:grid;grid-template-columns:1fr auto}.setup select,.setup label input:not([type]){grid-column:1/-1;width:100%;max-width:100%;min-height:44px}#copy .setup .pill{width:100%;margin:12px 0 0;height:48px}#copy .setup p{font-size:14px}#result{color:var(--a)}</style>
   <dialog id="how" aria-labelledby="howTitle">
-    <strong id="howTitle">Installer Emma</strong>
+    <strong id="howTitle">Installer Eloqa</strong>
     <p id="steps"></p>
     <p>Ouvre ce lien dans ton navigateur habituel. Gemini nécessite Internet.</p>
     <form method="dialog"><button class="pill">Compris</button></form>
@@ -419,7 +421,10 @@
   </script>
   <main>
     <header>
-      <strong>again<b>.</b></strong>
+      <svg width="94" height="36" viewBox="0 0 157 57" role="img" aria-label="Eloqa" fill="none" stroke="#fffbed" stroke-width="4.8">
+        <path d="M4 30H30A13 13 0 1 0 28 37 M42 3V44 M116 17V54 M153 17V44"/>
+        <circle cx="66" cy="30" r="13"/><circle cx="103" cy="30" r="13"/><circle cx="140" cy="30" r="13"/>
+      </svg>
       <button id="install" hidden>Installer</button>
       <div id="tools"></div>
     </header>
@@ -436,6 +441,7 @@
       g = c.getContext("2d"),
       m = $("main"),
       speech = window.speechSynthesis;
+    let shineUntil=0;
     let page = 0,
       scene = 0,
       step = -1,
@@ -522,6 +528,7 @@
       stop();
       page = p;
       step = -1;
+      shineUntil = 0;
       help = false;
       draw();
     }
@@ -555,6 +562,7 @@
     }
     function assess(turn,pass){
       turn.result=pass?(turn.hint?"aidé":"autonome"):"à revoir";
+      if(pass&&!turn.hint&&session)shineUntil=performance.now()+950;
       if(pass&&!turn.hint)rung=Math.min(steps.length-1,rung+1);
       else if(!pass && turns.at(-2)?.result==="à revoir")rung=Math.max(0,rung-1);
     }
@@ -1635,6 +1643,9 @@
                   return;
                 let floats = event.inputBuffer.getChannelData(0),
                   pcm = new Int16Array(floats.length);
+                let peak=0;
+                for(let i=0;i<floats.length;i+=8)peak=Math.max(peak,Math.abs(floats[i]));
+                a.level=Math.min(1,peak*4);
                 for (let i = 0; i < pcm.length; i++)
                   pcm[i] = Math.max(-1, Math.min(1, floats[i])) * 32767;
                 ws.send(
@@ -1776,18 +1787,13 @@
       m.classList.toggle("strong", opt.contrast);
       m.style.setProperty(
         "--a",
-        ["#c7baff", "#ffbf9f", "#92efdb", "#ffd899"][opt.theme] || "#c7baff",
+        ["#2EE5D4", "#ffbf9f", "#92efdb", "#FFD166"][opt.theme] || "#2EE5D4",
       );
       if (!opt.theme && page != 4)
         m.style.setProperty(
           "--a",
-          ["#c7baff", "#ffbf9f", "#92efdb", "#ffd899"][page],
+          ["#2EE5D4", "#ffbf9f", "#92efdb", "#FFD166"][page],
         );
-      c.style.filter =
-        "hue-rotate(" +
-        ((opt.theme ? [0, 105, -85, 145][opt.theme] : page === 1 ? 105 : 0) +
-          (rec ? -65 : 0)) +
-        "deg)";
     }
     function pref(k, v) {
       if (
@@ -2046,10 +2052,8 @@
       m.className = live ? "live" : "";
       m.style.setProperty(
         "--a",
-        ["#c7baff", "#ffbf9f", "#92efdb", "#ffd899", "#c7baff"][page],
+        ["#2EE5D4", "#ffbf9f", "#92efdb", "#FFD166", "#2EE5D4"][page],
       );
-      c.style.filter =
-        "hue-rotate(" + ([0, 105, -85][page] + (rec ? -65 : 0)) + "deg)";
       c.hidden = page >= 2 || step == 3;
       t.innerHTML = live
         ? btn(turns.length ? "Terminer" : "Quitter", "finish()", 6)
@@ -2395,6 +2399,7 @@
     }
     function check(i) {
       let correct = i == (lesson ? lesson.quiz[quiz][4] : [1, 2, 1][quiz]);
+      if(correct && opt.motion && !reduced.matches)$("#feedback").animate?.([{color:"#FFD166"},{color:"#2EE5D4"}],950);
       if(!correct && lesson)markMiss(logs.find(r=>r.report===lesson));
       $("#feedback").textContent =
         (correct ? "Exact ! " : "Réessaie. ") +
@@ -2406,48 +2411,113 @@
         $("footer").innerHTML = btn("Continuer", "advance()", null, "pill");
       }
     }
-    let last = -100;
-    function frame(ms) {
-      requestAnimationFrame(frame);
-      if (document.hidden || c.hidden || ms - last < (rec || streamSession ? 66 : 40)) return;
-      const still=matchMedia("(prefers-reduced-motion: reduce)").matches||!opt.motion;
-      if(still && frame.fixed)return;
-      frame.fixed=still;
-      last = ms;
-      let t =
-        matchMedia("(prefers-reduced-motion: reduce)").matches || !opt.motion
-          ? 1
-          : ms * 0.00055 * opt.motion;
-      g.clearRect(0, 0, 720, 720);
-      g.save();
-      g.translate(360, 360);
-      g.rotate(-0.48 + 0.18 * Math.sin(t));
-      g.globalCompositeOperation = "lighter";
-      let { sin, cos, PI } = Math;
-      for (let j = 0; j < 135; j++) {
-        let v = (j / 134) * PI * 2;
-        g.beginPath();
-        for (let i = 0; i <= 180; i++) {
-          let a = (i * PI) / 90,
-            r =
-              199 +
-              61 * cos(v + 2 * a + t) +
-              28 * sin(3 * a - t) +
-              10 * sin(v + 5 * a + t) * (rec ? 3 : 1);
-          g.lineTo(
-            r * cos(a),
-            r * sin(a) * 0.89 + 64 * sin(v + a + t) + 24 * cos(2 * a + t),
-          );
-        }
-        g.strokeStyle =
-          "hsla(" +
-          (235 + 48 * sin(v + t) + 24 * cos(v * 2)) +
-          ",94%,66%," +
-          (0.085 + 0.12 * Math.pow(cos(v * 3), 8)) +
-          ")";
-        g.lineWidth = 1.5;
-        g.stroke();
+    // Each strand has a back and front pass so the three loops weave together.
+    const strands = [
+      ["#52ffed",
+        "M522 462 C392 602 97 523 142 288 C171 144 325 53 441 145",
+        "M441 145 C533 220 489 334 389 334 C310 334 238 326 191 398 C112 529 282 662 465 555"],
+      ["#49aeff",
+        "M536 463 C421 626 208 525 216 329 C218 197 339 92 464 140",
+        "M464 140 C578 184 590 316 408 355 C324 373 262 382 238 447 C209 526 320 657 478 584 C530 560 612 493 560 466"],
+      ["#e6a3fa",
+        "M214 535 C64 406 191 188 343 181 C464 174 535 276 458 336",
+        "M540 194 C632 315 518 408 401 401 C319 398 265 395 234 436 C188 504 423 642 558 527 C603 491 566 426 522 462"]
+    ];
+    const weave = strands.map(([color,back,front])=>{
+      const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+      path.setAttribute("d",back+" "+front);
+      const length=path.getTotalLength();
+      const points=Array.from({length:720},(_,i)=>path.getPointAtLength(length*i/720));
+      return {color,back:new Path2D(back),front:new Path2D(front),points};
+    });
+    function glass(ctx,path,color){
+      ctx.lineCap="round";
+      for(const [width,ink,y] of [[37,color+"12",0],[26,color+"24",0],[21,"#08182fab",0],
+          [20,color+"aa",0],[16,"#0a1f45ae",0],[13,color+"90",0],[9,color+"82",0],
+          [5,color,-1],[2.5,"#f1ffffcd",-2],[1.5,color,7]]){
+        ctx.save();
+        ctx.translate(0,y);
+        ctx.strokeStyle=ink;
+        ctx.lineWidth=width;
+        ctx.stroke(path);
+        ctx.restore();
       }
+    }
+    const plate=document.createElement("canvas");
+    plate.width=plate.height=720;
+    const base=plate.getContext("2d");
+    const aura=base.createRadialGradient(360,360,0,360,360,359);
+    aura.addColorStop(0,"#144a7435");
+    aura.addColorStop(.64,"#2080aa34");
+    aura.addColorStop(1,"#16497700");
+    base.fillStyle=aura;
+    base.fillRect(0,0,720,720);
+    for(const side of ["back","front"]){
+      for(const strand of weave){
+        base.shadowBlur=28;
+        base.shadowColor=strand.color;
+        base.strokeStyle=strand.color+"aa";
+        base.lineWidth=14;
+        base.stroke(strand[side]);
+        base.shadowBlur=0;
+        glass(base,strand[side],strand.color);
+      }
+    }
+    function voicePhase(ms){
+      if(step>=0 && ms<shineUntil)return "success";
+      const a=streamSession;
+      if(a){
+        if(a.mute)return "idle";
+        if(a.sources.size)return "speaking";
+        return a.processor?"listening":"thinking";
+      }
+      if(status==="Emma parle")return "speaking";
+      if(rec)return "listening";
+      return busy?"thinking":"idle";
+    }
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    let last=-100;
+    function frame(ms){
+      requestAnimationFrame(frame);
+      if(document.hidden||c.hidden)return;
+      const phase=voicePhase(ms);
+      const still=reduced.matches||!opt.motion;
+      if(still && c.dataset.phase===phase && frame.fixed)return;
+      if(!still && ms-last<(phase==="idle"?65:40))return;
+      last=ms;
+      frame.fixed=still;
+      c.dataset.phase=phase;
+      const t=still?0:ms*.001*opt.motion;
+      const level=phase==="listening"?streamSession?.level||0:0;
+      const scale=1+.016*Math.sin(t*1.6)+(still?0:.045*level);
+      g.clearRect(0,0,720,720);
+      g.save();
+      g.translate(360,360);
+      g.scale(scale,scale);
+      g.drawImage(plate,-360,-360);
+      g.translate(-360,-360);
+      g.globalCompositeOperation="lighter";
+      weave.forEach(({color,points,front,back},i)=>{
+        const active=phase==="success"||phase===["listening","thinking","speaking"][i];
+        if(active){
+          g.strokeStyle=color;
+          g.globalAlpha=.23+.11*Math.sin(t*5)+level*.15;
+          g.lineWidth=15;
+          g.stroke(back);
+          g.stroke(front);
+          g.globalAlpha=1;
+        }
+        for(let j=0;j<5;j++){
+          const p=points[Math.floor((t*(active ? .23 : .045)+j*.2+i*.13)*points.length)%points.length];
+          const r=active?22:10;
+          const light=g.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+          light.addColorStop(0,"#ffffff");
+          light.addColorStop(.18,color+"af");
+          light.addColorStop(1,color+"00");
+          g.fillStyle=light;
+          g.fillRect(p.x-r,p.y-r,2*r,2*r);
+        }
+      });
       g.restore();
     }
     frame(0);
