@@ -1,5 +1,5 @@
 """Run from repo root with Playwright for Python and system Chromium.
-No external calls. Set EMMA_HTML to compare another build.
+Contract fixtures only. Does not verify Gemini connectivity. Set EMMA_HTML to compare another build.
 """
 import json
 import os
@@ -15,6 +15,9 @@ def respond(route):
         return route.fulfill(content_type="text/html", body=html)
     token = req.headers["x-goog-api-key"]
     requests.append(token)
+    config = req.post_data_json["generationConfig"]
+    assert "temperature" not in config
+    assert "responseJsonSchema" in config
     prompt = req.post_data_json["contents"][0]["parts"][0]["text"]
     if token == "network":
         return route.abort()
@@ -24,18 +27,22 @@ def respond(route):
         return route.fulfill(json={"candidates":[]})
     answer = {"ok":token!="false"}
     if "Tu es Emma" in prompt:
+        assert "pass" in config["responseJsonSchema"]["required"]
+        # First fixture deliberately omits the verdict.
         answer = dict(line="Where would you go?",fr="Où irais-tu ?",hint="I'd go...")
+        if requests.count("mock") > 2:
+            answer["pass"] = True
     if "Tu es James" in prompt:
         answer = dict(win="ok",level="B1",fix="fix",next="go",memory="mem",
-                      expression="Would",lesson="exp",quiz=[["A___","<hi>","b","yes",1]])
+                      expression="Would",lesson="exp",passes=[True]*4,quiz=[dict(question="A___",a="<hi>",b="b",reason="yes",correct=1)]*3)
     route.fulfill(json={"candidates":[{"content":{"parts":[{"text":json.dumps(answer)}]}}]})
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path="/usr/bin/chromium", args=["--no-sandbox"])
-    t=browser.new_page(viewport={"width":360,"height":740},is_mobile=True,has_touch=True, service_workers="block")
+    t=browser.new_page(viewport={"width":360,"height":740},is_mobile=True,has_touch=True, reduced_motion="reduce", service_workers="block")
     t.route("**/*", respond)
     t.on("pageerror",lambda e: errors.append(str(e)))
-    t.set_default_timeout(6000)
+    t.set_default_timeout(10000)
     def tap(name):
         t.get_by_role("button",name=name,exact=True).tap()
     t.goto("https://example.test/again.html")
@@ -73,18 +80,19 @@ with sync_playwright() as pw:
     print("Conversation, bilan, Déclic, historique OK")
     tap("Réglages")
     for i in range(8):
-        t.locator(".log").nth(i).tap()
+        t.locator(".log").nth(i).click()
         tap("Tous les réglages")
-    t.locator(".log").first.tap()
+    t.locator(".log").first.click()
     tap("Déconnecter")
     assert not t.evaluate("sessionStorage.againKey")
     tap("Fermer")
     tap("Emma")
     tap("Parler avec Emma")
-    tap("Réponse courte")
-    tap("Simuler ma réponse")
-    tap("Ouvrir Déclic")
-    tap("to")
+    for value in ["Sam", "In Lyon", "Yes", "I like tea"]:
+        t.fill("nav input",value)
+        tap("Envoyer")
+    tap("Déclic")
+    tap("<hi>")  # Déclic reprend la dernière leçon enregistrée.
     tap("Continuer")
     print("Réglages, déconnexion et démo OK")
     assert not errors,errors
