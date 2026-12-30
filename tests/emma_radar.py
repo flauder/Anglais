@@ -48,7 +48,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert t.evaluate('byId.get(dailyPlan()[0]).axis===1 && !dailyPlan().includes(evidence()[1].trials[0].id)')
         t.wait_for_timeout(500)
         t.screenshot(path=f'/tmp/radar-{w}.png')
+        t.get_by_text("Mes 7 prochains jours",exact=True).click()
+        assert t.locator("details[open] .proof").count() == 7
+        assert t.evaluate("""() => {
+            const d=new Date(); d.setDate(d.getDate()+1);
+            const due=reviewsAt(d);
+            return !reviewsAt(new Date()).length && due.length===4 &&
+              due.some(c=>c.id===dailyPlan(d)[2]);
+        }""")
         hit('Mon cours du jour')
+        assert t.get_by_text("La méthode",exact=True).count()==1
+        t.get_by_text("Préparer ma réponse",exact=True).click()
         hit('À moi d’essayer')
         for n in range(4):
             if n < 2:
@@ -59,6 +69,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         t.reload(wait_until='domcontentloaded')
         hit('Cours terminé · Mon radar')
         assert t.evaluate('evidence()[1].score>0 && evidence(true)[1].score===0')
+        t.get_by_text("Revoir mes cours",exact=True).click()
+        assert t.locator("details[open] details").count()==1
         hit('Compléter l’écoute')
         for n in range(4):
             hit('Passer sans audio')
