@@ -265,6 +265,17 @@
       display: flex;
       gap: 7px;
     }
+    #copy .daily {display:block;border:1px solid #2ee5d455;background:#2ee5d412;color:#7af7e7;padding:10px 18px;margin:6px auto 16px;border-radius:22px;min-height:44px;font-weight:600}
+    .radar {display:block;width:100%;max-width:350px;margin:auto;overflow:visible}
+    .legend {color:#2ee5d4;font-size:13px;margin:6px 0}
+    .legend span {color:#c9acff}
+    .answers {display:grid;gap:8px;margin:18px 0}
+    .answers button {min-height:48px;height:auto;padding:10px;overflow-wrap:anywhere}
+    .answers button:active {background:#2ee5d430}
+    .build {display:grid;gap:12px;margin:16px 0}
+    .build input {width:100%;min-width:0;background:#ffffff0b;border:1px solid #fff3;border-radius:14px;padding:14px;color:white;font:inherit}
+    .proof {border-top:1px solid #ffffff20;padding:12px 0}
+    progress {display:block;width:100%;height:7px;accent-color:var(--a);margin:18px auto}
     .periods > div {display:flex;gap:4px;margin-top:8px}
     .periods button {flex:1;padding:0 3px;min-height:44px}
     .periods [aria-pressed=true] {background:var(--a);color:#071525;border-radius:22px}
@@ -990,6 +1001,395 @@
         "I'd say yes if I could keep my phone.",
       ],
     ];
+    // Entry assessment and daily practice. Stable IDs preserve attempts across updates.
+    const areas=["Grammaire","Lexique","Écoute","Lecture","Phrases"];
+    const aims=["choisir la forme juste","retrouver le bon mot","repérer les mots clés à l’oreille","comprendre un message","construire une phrase"];
+    const stages=["Bases","Quotidien","Autonomie","Nuances"];
+    const schedule=[0,1,3,4,2];
+    const bank=[
+      ["e0", 0, "A1", "I ___ Sam.", "am", ["is", "are", "be"], "Avec I, le verbe be donne I am.", ""],
+      ["e1", 0, "A1", "They ___ my friends.", "are", ["is", "am", "be"], "Au pluriel, utilise they are.", ""],
+      ["e2", 0, "A1", "She ___ a sister.", "has", ["have", "having", "haves"], "Avec she, have devient has.", ""],
+      ["e3", 0, "A1", "I live ___ Paris.", "in", ["at", "on", "to"], "Devant une ville, utilise in.", ""],
+      ["e4", 0, "A1", "___ you like tea?", "Do", ["Does", "Are", "Is"], "Pour une question avec you et like, commence par do.", ""],
+      ["e5", 0, "A1", "He ___ at home.", "is", ["are", "am", "be"], "Avec he, utilise is.", ""],
+      ["e6", 1, "A1", "Lequel signifie « demain » ?", "tomorrow", ["today", "yesterday", "tonight"], "Tomorrow désigne le lendemain.", ""],
+      ["e7", 1, "A1", "Tu as soif. Que demandes-tu à boire ?", "water", ["bread", "a chair", "a ticket"], "Water veut dire eau.", ""],
+      ["e8", 1, "A1", "Tu arrives le matin. Que dis-tu ?", "Good morning", ["Good night", "Goodbye", "See you tomorrow"], "Morning signifie matin.", ""],
+      ["e9", 1, "A1", "Comment dit-on « une sœur » ?", "a sister", ["a mother", "a brother", "a daughter"], "Sister signifie sœur.", ""],
+      ["e10", 1, "A1", "Quel mot signifie « lire » ?", "read", ["run", "sleep", "cook"], "I read a book signifie je lis un livre.", ""],
+      ["e11", 1, "A1", "Quel mot signifie « maison » ?", "house", ["horse", "hand", "hour"], "House désigne une maison.", ""],
+      ["e12", 2, "A1", "Comment s’appelle la personne ?", "Tom", ["Anna", "Ben", "Jane"], "My name is introduit le prénom.", "Hi, my name is Tom."],
+      ["e13", 2, "A1", "Quel animal entend-on ?", "chat", ["chien", "lapin", "cheval"], "Cat signifie chat.", "I have a cat."],
+      ["e14", 2, "A1", "Où habite la personne ?", "Paris", ["London", "Dublin", "Rome"], "I live in indique la ville.", "I live in Paris."],
+      ["e15", 2, "A1", "Quelle boisson désire la personne ?", "thé", ["lait", "eau", "café"], "Tea signifie thé.", "A cup of tea, please."],
+      ["e16", 2, "A1", "Combien de frères a-t-elle ?", "2", ["3", "4", "1"], "Two brothers signifie deux frères.", "I have two brothers."],
+      ["e17", 2, "A1", "Quel jour est proposé ?", "lundi", ["mardi", "jeudi", "samedi"], "Monday signifie lundi.", "See you on Monday!"],
+      ["e18", 3, "A1", "“I am Mia. My sister is Jo.” Qui parle ?", "Mia", ["Jo", "Le père", "Le frère"], "I am présente la personne qui parle.", ""],
+      ["e19", 3, "A1", "“Open every day except Sunday.” Quand est-ce fermé ?", "dimanche", ["lundi", "samedi", "vendredi"], "Except signifie sauf.", ""],
+      ["e20", 3, "A1", "“Meet me at the park at six.” Où est le rendez-vous ?", "au parc", ["à la gare", "au café", "à l’école"], "At the park indique le lieu.", ""],
+      ["e21", 3, "A1", "“No dogs inside.” Que faut-il laisser dehors ?", "les chiens", ["les chats", "les sacs", "les vélos"], "No dogs interdit les chiens.", ""],
+      ["e22", 3, "A1", "“My bike is red. Yours is blue.” Quelle est la couleur de mon vélo ?", "rouge", ["bleu", "vert", "noir"], "My désigne ce qui m’appartient.", ""],
+      ["e23", 3, "A2", "“The bus leaves at ten. Be there fifteen minutes early.” À quelle heure arriver ?", "9 h 45", ["10 h", "10 h 15", "9 h 15"], "Early signifie en avance. Retire quinze minutes.", ""],
+      ["e24", 3, "A2", "“I wanted tea but ordered juice instead.” Qu’a commandé la personne ?", "du jus", ["du thé", "les deux", "du lait"], "Instead indique le choix de remplacement.", ""],
+      ["e25", 3, "A2", "“Lily is older than Dan but younger than Mo.” Qui est le plus âgé ?", "Mo", ["Dan", "Lily", "Impossible à dire"], "Younger than Mo place Mo au-dessus de Lily en âge.", ""],
+      ["e26", 3, "A2", "“Bring a coat. It may rain later.” Pourquoi prendre un manteau ?", "pluie possible", ["neige certaine", "vent violent", "pluie passée"], "May exprime une possibilité.", ""],
+      ["e27", 3, "B1", "“Unless we hurry, we’ll miss the train.” Que faut-il faire pour avoir le train ?", "se dépêcher", ["attendre", "annuler", "ralentir"], "Unless signifie à moins que.", ""],
+      ["e28", 3, "B1", "“I used to take the bus. Now I cycle.” Que fait la personne aujourd’hui ?", "du vélo", ["du bus", "de la marche", "du train"], "Used to décrit une habitude passée.", ""],
+      ["e29", 3, "B1", "“Despite the forecast, they went hiking.” Qu’est-ce qui ne les a pas arrêtés ?", "la météo annoncée", ["la distance", "le prix", "le retard"], "Despite indique un obstacle surmonté.", ""],
+      ["e30", 3, "B1", "“You needn’t bring lunch. It’s included.” Quelle est la consigne ?", "repas fourni", ["repas interdit", "repas obligatoire", "repas payant"], "Needn’t indique que ce n’est pas nécessaire.", ""],
+      ["e31", 3, "B2", "“Had I known about the strike, I’d have stayed home.” Que comprend-on ?", "Je l’ai appris trop tard", ["J’ai prévu la grève", "Je suis resté chez moi", "La grève a été annulée"], "Had I known signifie si j’avais su.", ""],
+      ["e32", 3, "B2", "“The plan is far from foolproof.” Quel jugement est exprimé ?", "des failles subsistent", ["tout est garanti", "le plan est abandonné", "personne ne comprend"], "Far from signifie loin de. Foolproof veut dire infaillible.", ""],
+      ["e33", 3, "B2", "“Her reply was anything but reassuring.” Son message était…", "inquiétant", ["rassurant", "neutre", "inexistant"], "Anything but signifie tout sauf.", ""],
+      ["e34", 3, "B2", "“I’d rather you kept this to yourself.” Que demande-t-on ?", "de rester discret", ["de publier", "de répéter", "de conserver un objet"], "Keep this to yourself signifie ne le dis à personne.", ""],
+      ["e35", 4, "A1", "Remets dans l’ordre · Sam / am / I", "I am Sam", [], "Place le sujet I avant am, puis le prénom.", ""],
+      ["e36", 4, "A1", "Remets dans l’ordre · in / live / I / Lyon", "I live in Lyon", [], "Sujet puis verbe, suivi de in et de la ville.", ""],
+      ["e37", 4, "A1", "Remets dans l’ordre · tea / like / I", "I like tea", [], "Sujet, verbe puis complément.", ""],
+      ["e38", 4, "A1", "Remets dans l’ordre · is / she / here", "She is here", [], "Dans une affirmation, le sujet précède is.", ""],
+      ["e39", 4, "A1", "Remets dans l’ordre · a / I / cat / have", "I have a cat", [], "I have signifie j’ai. L’article précède cat.", ""],
+      ["e40", 4, "A2", "Pose la question · you / do / where / live", "Where do you live?", [], "Mot interrogatif, auxiliaire, sujet puis verbe.", ""],
+      ["e41", 4, "A2", "Pose la question · coffee / want / you / do", "Do you want coffee?", [], "Place do avant you pour poser la question.", ""],
+      ["e42", 4, "A2", "Forme une phrase négative · do / not / I / fish / eat", "I do not eat fish", [], "Do not précède le verbe à la base.", ""],
+      ["e43", 4, "A2", "Pose la question · did / go / where / they", "Where did they go?", [], "Après did, garde go à la base.", ""],
+      ["e44", 4, "B1", "Commence par I · never / been / I / have / there", "I have never been there", [], "Place never entre have et le participe passé.", ""],
+      ["e45", 4, "B1", "Commence par She · to / used / she / work / here", "She used to work here", [], "Used to et un verbe décrivent une ancienne habitude.", ""],
+      ["e46", 4, "B1", "Commence par He · tired / he / was / because / left / he", "He left because he was tired", [], "Because introduit la raison du départ.", ""],
+      ["e47", 4, "B1", "Commence par I · you / if / could / would / I / help / I", "I would help you if I could", [], "Would exprime la conséquence, if I could la condition.", ""],
+      ["e48", 4, "B2", "Commence par Had · known / I / stayed / I / would / have / had", "Had I known, I would have stayed", [], "Had I known remplace if I had known. La conséquence se construit avec would have.", ""],
+      ["e49", 4, "B2", "Commence par Not · he / not / arrive / did / only / late", "Not only did he arrive late", [], "Not only en tête entraîne une inversion avec did.", ""],
+      ["e50", 4, "B2", "Commence par I · you / I / rather / stayed / would", "I would rather you stayed", [], "Would rather suivi d’un autre sujet appelle ici un prétérit.", ""],
+      ["e51", 4, "B2", "Commence par Rarely · such / seen / I / rarely / have / patience", "Rarely have I seen such patience", [], "Après rarely en tête, l’auxiliaire précède le sujet.", ""],
+      ["g01", 0, "A2", "She ___ to work by bus every day.", "goes", ["go", "going", "gone"], "Présent simple : -s à la 3e personne du singulier.", ""],
+      ["g02", 0, "A2", "There ___ three meetings tomorrow.", "are", ["is", "be", "has"], "There are + pluriel.", ""],
+      ["g03", 0, "A2", "I ___ my phone at home yesterday.", "left", ["leave", "leaved", "have left"], "Passé simple irrégulier : leave, left.", ""],
+      ["g04", 0, "A2", "How ___ coffee do you drink?", "much", ["many", "long", "often"], "coffee est indénombrable : how much.", ""],
+      ["g05", 0, "A2", "This report is ___ than the last one.", "better", ["more good", "gooder", "best"], "Comparatif irrégulier : good, better.", ""],
+      ["g06", 0, "A2+", "We ___ lunch when the boss arrived.", "were having", ["had", "have", "are having"], "Action en cours au moment d'une autre : past continuous.", ""],
+      ["g07", 0, "A2+", "I have lived here ___ 2019.", "since", ["for", "from", "during"], "since + point de départ ; for + durée.", ""],
+      ["g08", 0, "A2+", "You ___ park here. It is forbidden.", "mustn't", ["don't have to", "needn't", "shouldn't to"], "mustn't = interdiction ; don't have to = pas obligé.", ""],
+      ["g09", 0, "A2+", "If it rains tomorrow, we ___ inside.", "will stay", ["stay", "would stay", "stayed"], "First conditional : if + présent, will + verbe.", ""],
+      ["g10", 0, "A2+", "She asked me ___ the file.", "to send", ["send", "that I send", "sending"], "ask + personne + to + verbe.", ""],
+      ["g11", 0, "B1", "He is very good ___ solving problems.", "at", ["in", "on", "of"], "good at + -ing.", ""],
+      ["g12", 0, "B1", "I'm looking forward ___ you next week.", "to seeing", ["to see", "seeing", "for see"], "look forward to + -ing (to est une préposition).", ""],
+      ["g13", 0, "B1", "I enjoy ___ with international teams.", "working", ["work", "to work", "worked"], "enjoy + -ing.", ""],
+      ["g14", 0, "B1", "It depends ___ the budget.", "on", ["of", "from", "to"], "depend on, jamais of.", ""],
+      ["g15", 0, "B1", "We have been waiting ___ two hours.", "for", ["since", "during", "from"], "for + durée.", ""],
+      ["g16", 0, "B1", "The report ___ yesterday by the team.", "was finished", ["was finish", "finished", "has finish"], "Passif : was + participe passé.", ""],
+      ["g17", 0, "B1", "This is the man ___ works in finance.", "who", ["which", "whose", "whom's"], "who pour une personne sujet.", ""],
+      ["g18", 0, "B1+", "The meeting ___ by the time we arrived.", "had already started", ["already started", "has already started", "was already starting"], "Antériorité dans le passé : past perfect.", ""],
+      ["g19", 0, "B1+", "She suggested ___ the deadline.", "moving", ["to move", "move", "that to move"], "suggest + -ing.", ""],
+      ["g20", 0, "B1+", "Do you know where ___?", "the station is", ["is the station", "is station", "the station does"], "Question indirecte : ordre sujet-verbe.", ""],
+      ["g21", 0, "B1+", "If I ___ more time, I would learn Spanish.", "had", ["have", "would have", "will have"], "Second conditional : if + prétérit, would + verbe.", ""],
+      ["g22", 0, "B1+", "I'm not used ___ early.", "to getting up", ["to get up", "get up", "of getting up"], "be used to + -ing.", ""],
+      ["g23", 0, "B1+", "He said he ___ the report the day before.", "had sent", ["sent", "has sent", "was sending"], "Discours rapporté : recul du temps.", ""],
+      ["g24", 0, "B1+", "___ tired, she finished the project.", "Despite being", ["Despite she was", "Despite to be", "Despite of being"], "Despite + -ing, sans of.", ""],
+      ["g25", 0, "B2", "I wish I ___ the answer.", "knew", ["know", "would know", "had known"], "wish + prétérit pour un regret présent.", ""],
+      ["g26", 0, "B2", "By next year, we ___ the new system.", "will have implemented", ["will implement", "are implementing", "would implement"], "Futur antérieur : will have + participe.", ""],
+      ["g27", 0, "B2", "Had I known, I ___ differently.", "would have acted", ["would act", "will act", "acted"], "Third conditional inversé.", ""],
+      ["g28", 0, "B2", "The project, ___ was delayed, is now on track.", "which", ["that", "what", "who"], "Relative non définissante : which, entre virgules.", ""],
+      ["g29", 0, "B2", "She is said ___ the best analyst in the company.", "to be", ["being", "that is", "to being"], "be said to + infinitif.", ""],
+      ["g30", 0, "B2", "I'd rather you ___ me before sending it.", "told", ["tell", "would tell", "had told"], "would rather + sujet + prétérit.", ""],
+      ["g31", 0, "B2+", "Not only ___ the deadline, but they also exceeded the budget.", "did they miss", ["they missed", "they did miss", "missed they"], "Inversion après not only.", ""],
+      ["g32", 0, "B2+", "Hardly had we started ___ the power went off.", "when", ["than", "then", "that"], "hardly ... when.", ""],
+      ["g33", 0, "B2+", "It's high time we ___ the process.", "reviewed", ["review", "will review", "are reviewing"], "it's high time + prétérit.", ""],
+      ["g34", 0, "C1", "Were it not for your help, we ___ failed.", "would have", ["would", "will have", "had"], "Inversion conditionnelle : would have + participe.", ""],
+      ["g35", 0, "C1", "The decision has yet ___ finalised.", "to be", ["being", "been", "to being"], "have yet to be + participe.", ""],
+      ["g36", 0, "C1", "She would sooner resign than ___ the proposal.", "accept", ["to accept", "accepting", "accepted"], "would sooner ... than + base verbale.", ""],
+      ["v01", 1, "A2", "The opposite of 'cheap' is ___.", "expensive", ["early", "heavy", "quick"], "cheap : bon marché ; expensive : cher.", ""],
+      ["v02", 1, "A2", "I need to ___ an appointment with the doctor.", "make", ["do", "take", "have"], "make an appointment.", ""],
+      ["v03", 1, "A2", "A 'colleague' is someone you ___.", "work with", ["live with", "play with", "marry"], "colleague : collègue.", ""],
+      ["v04", 1, "A2", "Please ___ me your phone number.", "give", ["say", "tell", "speak"], "give someone something.", ""],
+      ["v05", 1, "A2+", "The flight was ___ because of the storm.", "cancelled", ["closed", "stopped", "finished"], "cancel : annuler.", ""],
+      ["v06", 1, "A2+", "I didn't catch that. Could you ___, please?", "repeat", ["again say", "say twice", "redo"], "Could you repeat that ?", ""],
+      ["v07", 1, "A2+", "He is always on time. He is very ___.", "punctual", ["quickly", "early", "ready"], "punctual : ponctuel.", ""],
+      ["v08", 1, "A2+", "Everybody can ___ a mistake.", "make", ["do", "have", "take"], "make a mistake.", ""],
+      ["v09", 1, "A2+", "My boss is on ___ this week, so he is not in the office.", "holiday", ["rest", "pause", "free"], "on holiday : en congés.", ""],
+      ["v10", 1, "B1", "To 'meet a deadline' means to ___.", "finish on time", ["see a person", "delay a task", "cancel a task"], "deadline : date limite.", ""],
+      ["v11", 1, "B1", "We are ___ three new analysts next month.", "hiring", ["renting", "earning", "joining"], "hire : embaucher.", ""],
+      ["v12", 1, "B1", "A 'raise' is an increase in your ___.", "salary", ["holidays", "working hours", "team"], "raise : augmentation.", ""],
+      ["v13", 1, "B1", "I'm ___ about the results: they are better than expected.", "pleased", ["pleasing", "pleasant", "please"], "pleased : content (adjectif en -ed).", ""],
+      ["v14", 1, "B1", "'Actually' means ___.", "in fact", ["currently", "now", "finally"], "Faux ami : actually = en fait, pas actuellement.", ""],
+      ["v15", 1, "B1", "To 'attend' a meeting means to ___ it.", "go to", ["wait for", "take care of", "cancel"], "Faux ami : attend = assister à, pas attendre.", ""],
+      ["v16", 1, "B1+", "We need to ___ the problem before it gets worse.", "tackle", ["tickle", "tack", "track"], "tackle a problem : s'attaquer à un problème.", ""],
+      ["v17", 1, "B1+", "A 'reliable' supplier is one you can ___.", "trust", ["buy", "see", "change"], "reliable : fiable.", ""],
+      ["v18", 1, "B1+", "He didn't ___ his promise.", "keep", ["hold", "stay", "make"], "keep a promise : tenir parole.", ""],
+      ["v19", 1, "B1+", "The new tool will ___ our workload.", "reduce", ["rise", "raise", "remove"], "reduce : réduire ; raise/rise : traps.", ""],
+      ["v20", 1, "B1+", "A 'drawback' is a ___ of something.", "disadvantage", ["benefit", "feature", "price"], "drawback : inconvénient.", ""],
+      ["v21", 1, "B1+", "To 'run out of' something means to ___.", "have none left", ["escape from it", "manage it", "exercise"], "run out of : ne plus en avoir.", ""],
+      ["v22", 1, "B2", "The negotiation reached a ___: neither side would move.", "deadlock", ["handshake", "headline", "benchmark"], "deadlock : impasse.", ""],
+      ["v23", 1, "B2", "To 'streamline' a process means to ___.", "make it simpler and more efficient", ["stop it", "document it", "outsource it"], "streamline : rationaliser.", ""],
+      ["v24", 1, "B2", "Sales have ___ since the campaign: they have doubled.", "soared", ["slumped", "stalled", "dipped"], "soar : monter en flèche.", ""],
+      ["v25", 1, "B2", "To 'overlook' a detail means to ___ it.", "fail to notice", ["examine closely", "correct", "emphasise"], "overlook : négliger, ne pas voir.", ""],
+      ["v26", 1, "B2", "A 'stakeholder' is ___.", "someone with an interest in a project", ["only an investor", "a meeting chair", "a deadline"], "stakeholder : partie prenante.", ""],
+      ["v27", 1, "B2+", "To 'mitigate' a risk means to ___ it.", "reduce its impact", ["ignore it", "transfer it", "measure it"], "mitigate : atténuer.", ""],
+      ["v28", 1, "B2+", "A 'seamless' integration is one that is ___.", "smooth and without disruption", ["very expensive", "partly finished", "temporary"], "seamless : sans rupture.", ""],
+      ["v29", 1, "C1", "To 'leverage' our data means to ___ it.", "use it to advantage", ["store it", "sell it", "hide it"], "leverage : tirer parti de.", ""],
+      ["v30", 1, "C1", "A regulator will 'scrutinise' a merger, meaning it will ___ it.", "examine it very carefully", ["approve it quickly", "announce it", "fund it"], "scrutinise : examiner de près.", ""],
+      ["l01", 2, "A2", "When does the meeting start?", "9:30", ["9:00", "10:30", "12:00"], "half past nine = 9h30.", "The meeting starts at half past nine in room twelve."],
+      ["l02", 2, "A2", "What does the person want?", "Coffee with milk, no sugar", ["Coffee with milk and sugar", "Black coffee", "Tea with milk"], "No sugar : sans sucre.", "Can I have a coffee with milk, please? No sugar."],
+      ["l03", 2, "A2", "Why will the person be late?", "The train is delayed", ["The car broke down", "They overslept", "There is traffic"], "delayed : en retard.", "My train is delayed by twenty minutes, so I will be a bit late."],
+      ["l04", 2, "A2+", "Why didn't he call?", "He was in a long meeting", ["He forgot", "He was ill", "He lost the number"], "stuck in a meeting : coincé en réunion.", "I was going to call you yesterday, but I got stuck in a meeting that lasted all afternoon."],
+      ["l05", 2, "A2+", "When is the deadline?", "Thursday", ["Wednesday", "Friday", "Monday"], "by Thursday : au plus tard jeudi.", "Could you send me the figures by Thursday? Friday would be too late for the board."],
+      ["l06", 2, "A2+", "Where is the office now?", "In the suburbs", ["Downtown", "Abroad", "At home"], "used to : habitude passée.", "We used to have a small office downtown, but we moved to the suburbs last year."],
+      ["l07", 2, "B1", "What does the speaker want?", "Move the call to Tuesday morning", ["Cancel the call", "Make the call shorter", "Invite more people"], "reschedule : reporter, déplacer.", "I'd like to reschedule our call. Something urgent has come up, so would Tuesday morning work for you instead?"],
+      ["l08", 2, "B1", "When is the project now expected to finish?", "August", ["June", "July", "October"], "two months behind : deux mois de retard.", "The project was supposed to finish in June, but we are two months behind because the supplier delivered late."],
+      ["l09", 2, "B1", "What is true about the A16?", "It is faster but costs money", ["It is slower and free", "It is closed", "It is cheaper and faster"], "toll : péage.", "If you take the A16, you will save about twenty minutes, but there is a toll, so it depends how much you value your time."],
+      ["l10", 2, "B1", "What does the speaker prefer?", "Two days at home", ["Five days at home", "Never at home", "Only the office"], "would rather : préférer.", "Honestly, I would rather work from home two days a week than every day, because I miss talking to the team."],
+      ["l11", 2, "B1+", "What happened to sales?", "They fell by 5%", ["They fell by 15%", "They rose by 5%", "They did not change"], "whereas : alors que.", "Sales have not dropped as much as we feared. They are down five percent, whereas the forecast said fifteen."],
+      ["l12", 2, "B1+", "What does the speaker think of the launch?", "It was disappointing but not a failure", ["It was a failure", "It was a great success", "Nobody noticed it"], "I wouldn't say : je ne dirais pas que.", "I wouldn't say the launch failed; it just didn't reach the numbers we had hoped for."],
+      ["l13", 2, "B1+", "When was the revised quote sent?", "Before the call", ["During the call", "After the call", "It was never sent"], "by the time + past perfect.", "By the time the client called, we had already sent the revised quote, so there was nothing left to discuss."],
+      ["l14", 2, "B1+", "What is the problem?", "The totals do not match", ["The report is late", "He lost the file", "He does not speak English"], "give a hand : donner un coup de main.", "Would you mind giving me a hand with this report? I can't seem to get the totals to match."],
+      ["l15", 2, "B2", "What is the speaker's point?", "Juniors seem cheaper but cost training time", ["Juniors are clearly cheaper", "Seniors are too expensive", "They should hire nobody"], "not as cheap as it looks : moins avantageux qu'il n'y paraît.", "The thing is, we could hire two juniors for the price of one senior, but then we would spend months training them, so it is not as cheap as it looks."],
+      ["l16", 2, "B2", "What does the speaker think of the merger?", "It was very positive", ["It was a disaster", "It was cancelled", "It is unclear"], "far from being : loin d'être.", "Far from being a disaster, the merger turned out to be the best thing that happened to us."],
+      ["l17", 2, "B2", "What is the main concern?", "No testing and no backup plan", ["The plan is wrong", "It costs too much", "Nobody leads it"], "plan B : solution de repli.", "I'm not saying the plan is wrong; I'm saying we haven't tested it, and if it goes badly, we won't have a plan B."],
+      ["l18", 2, "B2", "What is true?", "They did not know about it", ["They knew about the bankruptcy", "They cancelled the contract", "They signed knowingly"], "Had we known = if we had known.", "Had we known the supplier was going bankrupt, we would never have signed the contract."],
+      ["l19", 2, "B2+", "What is the speaker's position?", "Do not rush the release", ["Release immediately", "Cancel the project", "No opinion"], "do more harm than good : faire plus de mal que de bien.", "While I take your point about timing, I'd argue that rushing the release would do more harm than good, particularly given the state of the test environment."],
+      ["l20", 2, "B2+", "What is the rule about the data?", "It must never leave", ["It may leave with approval", "It may leave at night", "It may leave if encrypted"], "under no circumstances : en aucun cas.", "Under no circumstances should the data leave the building; that is non-negotiable."],
+      ["l21", 2, "C1", "What is missing in the team?", "Direction", ["Skills", "Time", "Budget"], "not so much X as Y : moins X que Y.", "It is not so much that the team lacks skills as that they lack direction."],
+      ["l22", 2, "C1", "What did the client do?", "Renewed despite delays", ["Left because of delays", "Asked for a refund", "Did not answer"], "notwithstanding : malgré.", "Notwithstanding the delays, the client has opted to renew, which tells you something about the relationship."]
+    ].map(([id,axis,band,q,answer,other,why,audio])=>({
+      id,axis,q,answer,other,why,audio,level:({A1:1,A2:2,B1:3,B2:4,C1:4})[band.slice(0,2)]
+    }));
+    const byId=new Map(bank.map(i=>[i.id,i]));
+    const dayKey=(d=new Date())=>[d.getFullYear(),d.getMonth()+1,d.getDate()].join("-");
+    const cleanAnswer=s=>s.toLowerCase().replace(/’/g,"'").replace(/[.,!?]/g,"").trim().replace(/\s+/g," ");
+    let studies=[], studyView="home", heard=null, playing=null;
+    const validStudy=r=>r?.study===1 && ["entry","daily"].includes(r.mode) &&
+      Number.isFinite(r.time) && typeof r.done==="boolean" && Array.isArray(r.answers) &&
+      r.answers.length<=20 && r.answers.every(a=>a&&byId.has(a.id)&&typeof a.text==="string"&&a.text.length<=300&&
+        (a.skip===true||a.text===""||byId.get(a.id).axis===4||[byId.get(a.id).answer,...byId.get(a.id).other].includes(a.text))) &&
+      Array.isArray(r.queue)&&r.queue.length<=20&&r.queue.every(id=>byId.has(id)) &&
+      Number.isInteger(r.target)&&r.target>=0&&r.target<8 &&
+      r.answers.every((a,k)=>a.id===r.queue[k]&&(!a.skip||byId.get(a.id).axis===2)) &&
+      (r.mode==="entry"?r.answers.every((a,k)=>byId.get(a.id).axis===schedule[k%5])&&
+        (r.done?r.answers.length===20&&r.queue.length===20:r.answers.length<20&&r.queue.length===r.answers.length+1)
+        :r.queue.length===4&&r.answers.length<=4&&(!r.done||r.answers.length===4));
+    const archive=()=>[...logs,...studies];
+    const baseline=()=>studies.find(r=>r.mode==="entry"&&r.done);
+    const draftStudy=()=>studies.find(r=>!r.done);
+    const correctItem=a=>!!a&&!a.skip&&cleanAnswer(a.text)===cleanAnswer(byId.get(a.id).answer);
+    function evidence(initial=false){
+      const base=baseline();
+      const sets=base?(initial?[base]:studies.filter(r=>r.done&&(r===base||r.mode==="daily"&&r.time>=base.time))):[];
+      return areas.map((name,axis)=>{
+        const seen=new Set(), trials=[];
+        for(const r of sets)for(const a of [...r.answers].reverse()){
+          if(a.skip||byId.get(a.id).axis!==axis||seen.has(a.id)||trials.length===8)continue;
+          seen.add(a.id);trials.push(a);
+        }
+        let score=null;
+        if(trials.length>=3){
+          score=0;
+          for(let n=1;n<=4;n++){
+            const recent=trials.filter(a=>byId.get(a.id).level>=n).slice(0,3);
+            if(recent.filter(correctItem).length>=2)score=n;
+          }
+        }
+        return {axis,name,trials,score,ok:trials.filter(correctItem).length};
+      });
+    }
+    function rankAreas(data){
+      return data.filter(x=>x.score!==null).sort((a,b)=>a.score-b.score||a.ok/a.trials.length-b.ok/b.trials.length);
+    }
+    function dailyPlan(){
+      const data=evidence(), ranked=rankAreas(data);
+      const completed=studies.filter(r=>r.done&&!r.supplement&&r.mode==="daily"&&r.time>=baseline().time);
+      const yesterday=completed[0]?.queue.map(id=>byId.get(id).axis)||[];
+      const primary=ranked.find(x=>!yesterday.includes(x.axis)&&x.score===ranked[0].score)||ranked[0];
+      if(!primary)return [];
+      const review=ranked.find(x=>x.axis!==primary.axis&&x.trials.some(a=>!correctItem(a)))||ranked.find(x=>x!==primary)||primary;
+      const rotate=ranked[(completed.length+2)%ranked.length];
+      const plan=[];
+      const example=primary.trials.find(a=>!correctItem(a))?.id;
+      const history=studies.flatMap(r=>r.answers).filter(a=>!a.skip);
+      for(const [j,x] of [primary,primary,review,rotate].entries()){
+        const miss=x.trials.find(a=>!correctItem(a)&&!plan.includes(a.id));
+        const recent=x.trials.slice(0,2);
+        const up=recent.length===2&&recent.every(correctItem);
+        const target=Math.min(4,Math.max(1,(x.score||1)+(up?1:0)));
+        const pool=bank.filter(i=>i.axis===x.axis&&i.id!==example&&!plan.includes(i.id));
+        const cost=i=>{
+          const age=history.findIndex(a=>a.id===i.id);
+          return 10*Math.abs(i.level-target)+(age<0?0:age<8?15:2);
+        };
+        pool.sort((a,b)=>cost(a)-cost(b));
+        plan.push(j===2&&miss&&miss.id!==example?miss.id:pool[0].id);
+      }
+      return plan;
+    }
+    function nextEntry(r){
+      const axis=schedule[r.answers.length%5];
+      const prior=r.answers.filter(a=>byId.get(a.id).axis===axis&&!a.skip);
+      const last=prior.at(-1);
+      const level=last?Math.max(1,Math.min(4,byId.get(last.id).level+(correctItem(last)?1:-1))):1;
+      const old=new Set(studies.filter(x=>x!==r).flatMap(x=>x.queue));
+      const pool=bank.filter(i=>i.axis===axis&&!r.queue.includes(i.id));
+      const cost=i=>10*Math.abs(i.level-level)+Number(old.has(i.id));
+      pool.sort((a,b)=>cost(a)-cost(b));
+      return pool[0].id;
+    }
+    function openStudy(view="home"){
+      studyView=view;
+      heard=playing=null;
+      go(5);
+    }
+    function beginStudy(mode){
+      if(draftStudy())return openStudy("work");
+      const supplement=mode==="audio";
+      if(supplement)mode="daily";
+      const queue=supplement?bank.filter(i=>i.axis===2).sort((a,b)=>a.level-b.level).slice(0,4).map(i=>i.id):mode==="daily"?dailyPlan():[];
+      if(mode==="daily"&&!queue.length)return;
+      const focus=byId.get(queue[0])?.axis;
+      const target=mode==="daily"?Math.min(7,[1,2,3,4,0][focus]+Math.max(0,evidence()[focus].score-1)):0;
+      const r={study:1,k:0,turns:[],mode,supplement,queue,target,answers:[],time:Date.now(),date:dayKey(),done:false};
+      studies.unshift(r);
+      if(mode==="entry")queue.push(nextEntry(r));
+      save();openStudy("work");
+    }
+    function abandonStudy(){
+      const r=draftStudy();
+      if(r&&confirm("Abandonner uniquement cette séance en cours ? Tes bilans terminés restent disponibles.")){
+        studies=studies.filter(x=>x!==r);
+        save();openStudy();
+      }
+    }
+    function listenItem(id){
+      const item=byId.get(id);
+      if(!speech||!item?.audio||playing)return;
+      const u=new SpeechSynthesisUtterance(item.audio);
+      playing=u;audioRoute("playback");u.lang=opt.accent;u.rate=rate;
+      u.voice=speech.getVoices().find(v=>v.name===opt.voice)||null;
+      const finishAudio=ok=>{
+        if(playing!==u||page!==5)return;
+        playing=null;heard=ok?id:"error";draw();
+      };
+      u.onend=()=>finishAudio(true);u.onerror=()=>finishAudio(false);
+      try{speech.speak(u)}catch{finishAudio(false)}
+      setTimeout(()=>finishAudio(false),30000);
+    }
+    function recordItem(id,text,skip=false){
+      const r=draftStudy(), item=byId.get(id);
+      if(!r||studyView!=="work"||r.queue[r.answers.length]!==id||(!skip&&item.audio&&heard!==id))return;
+      playing=heard=null;speech?.cancel();
+      r.answers.push({id,text:text.trim().slice(0,300),skip});
+      if(r.mode==="entry"&&r.answers.length<20)r.queue.push(nextEntry(r));
+      if(r.mode==="daily")studyView="feedback";
+      else if(r.answers.length===20)return closeStudy(r);
+      save();draw();
+    }
+    function continueStudy(){
+      const r=draftStudy();
+      if(!r||studyView!=="feedback")return;
+      if(r.answers.length===r.queue.length)return closeStudy(r);
+      studyView="work";draw();
+    }
+    function closeStudy(r){
+      r.done=true;r.time=Date.now();r.date=dayKey();
+      save();openStudy(r.mode==="entry"||r.supplement?"report":"finished");
+    }
+    function studyDetail(a){
+      const i=byId.get(a.id);
+      if(a.skip)return "<p>Écoute non testée.</p>";
+      return '<div class="proof"><small>'+areas[i.axis]+' · '+(correctItem(a)?"Réussi":"À reprendre")+'</small><p>'+
+        esc(i.audio||i.q)+'</p>'+(i.audio?'<p>'+esc(i.q)+'</p>':'')+
+        (!correctItem(a)?'<p>Ta réponse · '+esc(a.text||"Je ne sais pas")+'</p>':'')+
+        '<b>'+esc(i.answer)+'</b><p>'+esc(i.why)+'</p></div>';
+    }
+    function radar(data){
+      const point=(k,n)=>{
+        const a=k*Math.PI*2/5-Math.PI/2;
+        return [170+20*n*Math.cos(a),131+20*n*Math.sin(a)].map(Math.round);
+      };
+      let svg='<svg class="radar" viewBox="0 0 340 251" role="img" aria-label="Radar des cinq compétences, détails sous le graphique">';
+      for(let j=1;j<=4;j++)svg+='<polygon fill="none" stroke="#ffffff30" points="'+data.map((x,k)=>point(k,j)).join(" ")+'"/>';
+      data.forEach((x,k)=>{
+        const [u,v]=point(k,4),[a,b]=point(k,6);
+        svg+='<path d="M170 131L'+u+' '+v+'" stroke="#ffffff36"/><text x="'+a+'" y="'+(b+4)+'" text-anchor="middle" fill="#effaff" font-size="14">'+x.name+'</text><text x="'+a+'" y="'+(b+20)+'" text-anchor="middle" fill="#80e9db" font-size="12">'+(x.score===null?"à tester":x.score+"/4")+'</text>';
+      });
+      function plot(set,color,base){
+        set.forEach(({score},k)=>{
+          if(score===null)return;
+          const [x,y]=point(k,score),next=(k+1)%5;
+          if(set[next].score!==null)svg+='<line x1="'+x+'" y1="'+y+'" x2="'+point(next,set[next].score)[0]+'" y2="'+point(next,set[next].score)[1]+'" stroke="'+color+'" stroke-width="2" '+(base?'stroke-dasharray="4 4"':'')+'/>';
+          svg+='<circle cx="'+x+'" cy="'+y+'" r="'+(base?6:4)+'" stroke="'+color+'" fill="'+(base?"none":color)+'"/>';
+        });
+      }
+      if(data.every(x=>x.score!==null))svg+='<polygon points="'+data.map(x=>point(x.axis,x.score)).join(" ")+'" fill="#2ee5d41f"/>';
+      plot(evidence(true),"#c9acff",true);plot(data,"#2ee5d4",false);
+      return svg+'</svg>';
+    }
+    function studyPage(footer,tools){
+      tools.innerHTML=btn("Fermer","go(0)",6);
+      const base=baseline(),r=draftStudy(),latest=studies.find(x=>x.done);
+      const action=(label,fn)=>footer.innerHTML=btn(label,fn,8,"pill");
+      if(r&&studyView==="work"&&r.answers.length===r.queue.length)studyView="feedback";
+      if(r&&studyView==="feedback"){
+        action(r.answers.length===r.queue.length?"Voir mon bilan":"Continuer","continueStudy()");
+        return '<small>Cours du jour</small><h1>'+ (r.answers.at(-1).skip?"À réécouter":correctItem(r.answers.at(-1))?"Bien vu !":"On le reprend")+'</h1><article>'+studyDetail(r.answers.at(-1))+'</article>';
+      }
+      if(r&&studyView==="work"){
+        const n=r.answers.length,i=byId.get(r.queue[n]),total=r.mode==="entry"?20:r.queue.length;
+        const pick=value=>"recordItem('"+i.id+"',"+value+")";
+        let html='<small>'+(r.mode==="entry"?"Test d’entrée":"Ton cours")+' · '+(n+1)+' / '+total+'</small><progress max="'+total+'" value="'+n+'"></progress><h1>'+areas[i.axis]+'</h1><p>'+esc(i.q)+'</p>';
+        if(i.audio){
+          html+=btn(heard===i.id?"Réécouter":"Écouter","listenItem('"+i.id+"')");
+          if(!speech||heard==="error")html+='<p>Audio indisponible. Passe cette question sans pénalité.</p>';
+          html+=btn("Passer sans audio","recordItem('"+i.id+"','',true)",null,"");
+          if(heard!==i.id)return html;
+        }
+        if(i.other.length){
+          const options=[...i.other,i.answer];
+          let seed=(r.time+n)%2147483647;
+          for(let j=options.length-1;j>0;j--){
+            seed=seed*16807%2147483647;
+            const k=seed%(j+1);
+            [options[j],options[k]]=[options[k],options[j]];
+          }
+          html+='<div class="answers">'+options.map(v=>'<button class="round" onclick="'+pick("this.textContent")+'">'+esc(v)+'</button>').join("")+'</div>';
+        }else html+='<form class="build" onsubmit="event.preventDefault();if(this.phrase.value.trim())'+pick("this.phrase.value")+'"><input autocomplete="off" spellcheck="false" maxlength="300" required name="phrase" aria-label="Ta phrase" placeholder="Ta phrase en anglais"><button class="round">Valider</button></form>';
+        return html+btn("Je ne sais pas",pick("''"),null,"");
+      }
+      if(r){
+        action("Reprendre","openStudy('work')");
+        return '<small>Progression enregistrée</small><h1>'+ (r.mode==="daily"?"Ton cours":"Ton test")+'</h1><p>'+r.answers.length+' réponse(s) enregistrée(s). Reprends où tu en étais.</p>'+btn("Abandonner la séance","abandonStudy()",null,"");
+      }
+      if(!base||studyView==="intro"||!rankAreas(evidence()).length){
+        action("Commencer le test","beginStudy('entry')");
+        return '<small>Premier rendez-vous · 5 à 8 min</small><h1>Où en es-tu <em>vraiment ?</em></h1><article><small>20 situations · 5 compétences</small><p>On commence doucement. Chaque réponse ajuste la difficulté dans sa matière.</p><p>Choisis un mot, lis un message, construis une phrase ou écoute une voix anglaise.</p><p>Un doute ? Dis « Je ne sais pas ». Si le son manque, passe l’écoute. Tu peux faire une pause et revenir.</p></article><p>À la fin, ton radar et ton premier cours personnalisé.</p>'+(base?'<p>Ce nouveau test servira de référence. Tes anciennes séances resteront conservées.</p>':'');
+      }
+      const data=evidence(), ranked=rankAreas(data), strongest=ranked.at(-1);
+      const plan=dailyPlan(), today=studies.find(r=>r.done&&!r.supplement&&r.mode==="daily"&&r.time>=base.time&&r.date===dayKey());
+      const target=byId.get(plan[0]);
+      const priority=data[target.axis];
+      if(studyView==="finished"&&latest.mode==="daily"){
+        action("Pratiquer avec Emma","retrySkill("+latest.target+")");
+        const done=latest.answers.filter(a=>!a.skip);
+        return '<small>Cours du jour · terminé</small><h1>'+done.filter(correctItem).length+' / '+done.length+' <em>réussis</em></h1><p>À toi de le dire avec Emma. '+esc(localTasks[latest.target][0])+'</p>'+
+          '<article><small>Prochaine séance</small><p>'+areas[target.axis]+' · '+aims[target.axis]+'.</p><details><summary>Voir les corrections</summary>'+latest.answers.map(studyDetail).join("")+'</details></article>'+btn("Mon radar","openStudy()",null,"");
+      }
+      if(studyView==="lesson"&&target){
+        action("À moi d’essayer","beginStudy('daily')");
+        const error=priority.trials.find(a=>!correctItem(a));
+        const lesson=error?byId.get(error.id):bank.find(i=>i.axis===target.axis&&!plan.includes(i.id)&&i.level===target.level);
+        return '<small>Cours du jour · 5 min</small><h1>'+areas[target.axis]+'</h1><p>Objectif · '+aims[target.axis]+'.</p><article><small>'+(error?"À reprendre ensemble":"Un exemple pour commencer")+'</small>'+
+          (lesson?'<p>'+esc(lesson.audio||lesson.q)+'</p>'+(error?'<p>Ta réponse · '+esc(error.text||"Je ne sais pas")+'</p>':'')+'<b>'+esc(lesson.answer)+'</b><p>'+esc(lesson.why)+'</p>':'')+
+          '</article><p>Deux essais ciblés, une révision et un exercice pour entretenir tes acquis. Puis on passe à la conversation.</p>';
+      }
+      action(today?"Cours supplémentaire":"Mon cours du jour","openStudy('lesson')");
+      let html='<small>Mon bilan · '+new Date(base.time).toLocaleDateString("fr-FR")+'</small><h1>Mes <em>compétences</em></h1>'+radar(data)+
+        '<div class="legend"><span>○ Départ</span>　● Actuel</div><article><small>Le constat</small><p>'+
+        (strongest.score>priority.score?'<b>'+strongest.name+'</b> · ton point fort pour le moment. ':'')+
+        'Ta priorité en <b>'+areas[target.axis].toLowerCase()+'</b> · '+aims[target.axis]+'.</p>'+
+        '<p>'+priority.ok+' réussites sur '+priority.trials.length+' en '+priority.name.toLowerCase()+'.</p>'+
+        (data[2].score===null?btn("Compléter l’écoute","beginStudy('audio')",null,""):'')+'</article>';
+      const review=byId.get(plan[2]);
+      html+='<article><small>'+(today?"Demain":"Aujourd’hui")+' · 5 minutes</small><p>1. '+areas[target.axis]+' · '+aims[target.axis]+'.<br>2. Révision · '+aims[review.axis]+'.<br>3. Mise en pratique avec Emma.</p><p>Le prochain cours sera ajusté après tes réponses.</p></article>';
+      if(today)html+=btn("Pratiquer avec Emma","retrySkill("+today.target+")",null,"");
+      html+='<article><small>Les preuves</small>'+data.map(x=>'<details><summary>'+x.name+' · '+(x.score===null?"à tester":x.ok+"/"+x.trials.length+" réussis")+'</summary>'+x.trials.map(studyDetail).join("")+'</details>').join("")+
+        '<details><summary>Comment lire le radar ?</summary><p>4 paliers internes, des bases aux nuances. Sur les 8 derniers exercices distincts par axe, il faut au moins 3 réponses et 2 réussites parmi les 3 dernières au palier visé ou au-dessus. 0 signifie que les bases restent à confirmer. Un axe vide manque de données.</p><p>Les exercices revus comptent comme entraînement. Ce bilan indicatif ne mesure ni la prononciation ni un niveau CECRL certifié.</p></details></article>';
+      return html+btn("Refaire le test","openStudy('intro')",null,"");
+    }
+
     let turns = [],
       logs = [],
       rate = 0.94,
@@ -999,7 +1399,8 @@
     try {
       const history=JSON.parse(localStorage.againLogs||"[]");
       if(!Array.isArray(history)||!history.every(r=>Array.isArray(r?.turns)))throw Error();
-      logs=history;
+      studies=history.filter(validStudy);
+      logs=history.filter(r=>!validStudy(r));
       rate = Number(localStorage.againRate) || rate;
       sound = localStorage.againSound !== "false";
     } catch {
@@ -2135,10 +2536,12 @@
           )
         )
           throw Error();
-        let seen = new Set(logs.map((r) => JSON.stringify(r)));
+        let seen = new Set(archive().map((r) => JSON.stringify(r)));
         let added = list.filter((r) => !seen.has(JSON.stringify(r)));
         if(added.length + logs.length > 300 && !confirm("Plus de 300 bilans. Continuer l’import ?"))return;
-        logs.push(...added);
+        studies.push(...added.filter(validStudy).filter(r=>r.done||!draftStudy()));
+        studies.sort((a,b)=>b.time-a.time);
+        logs.push(...added.filter(r=>!validStudy(r)));
         logs.sort((a,b)=>(b.time||0)-(a.time||0));
         save();
         if(!warned)alert(added.length + " bilans importés");
@@ -2154,7 +2557,7 @@
         "--a",
         ["#2EE5D4", "#ffbf9f", "#92efdb", "#FFD166"][opt.theme] || "#2EE5D4",
       );
-      if (!opt.theme && page != 4)
+      if (!opt.theme && page < 4)
         m.style.setProperty(
           "--a",
           ["#2EE5D4", "#ffbf9f", "#92efdb", "#FFD166"][page],
@@ -2164,7 +2567,7 @@
       if (
         k === "keep" &&
         !v &&
-        logs.length &&
+        (logs.length||studies.length) &&
         !confirm(
           "Retirer les bilans du stockage local ? Ils resteront accessibles jusqu’au rechargement.",
         )
@@ -2238,7 +2641,7 @@
     function exportLogs() {
       let a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify(logs, null, 2)], { type: "application/json" }),
+        new Blob([JSON.stringify(archive(), null, 2)], { type: "application/json" }),
       );
       a.download = "again-bilans.json";
       a.click();
@@ -2321,7 +2724,7 @@
       if(!local)return false;
       try {
         localStorage.againPrefs = JSON.stringify(opt);
-        if (opt.keep) localStorage.againLogs = JSON.stringify(logs);
+        if (opt.keep) localStorage.againLogs = JSON.stringify(archive());
         else localStorage.removeItem("againLogs");
         localStorage.againRate = rate;
         localStorage.againSound = sound;
@@ -2488,7 +2891,10 @@
       }
       if(!live && !page){
         const target=position(!!key);
-        html=html.replace(/<p>.*?<\/p>/, "<p>"+(key&&opt.realtime?"Live · micro en continu<br>":"")+(target?"On reprend doucement · "+steps[target][4]:"On commence par ton prénom.")+"</p>");
+        const doneToday=studies.some(r=>r.done&&!r.supplement&&r.time>=baseline()?.time&&r.date===dayKey()&&r.mode==="daily");
+        html='<button class="daily" onclick="openStudy()">'+(draftStudy()?"Reprendre ma séance":!baseline()?"Test d’entrée · 5 à 8 min":doneToday?"Cours terminé · Mon radar":"Mon cours du jour · 5 min")+ '<span aria-hidden="true">　›</span></button>'+html;
+        if(baseline()&&!doneToday&&!draftStudy())html=html.replace('openStudy()', "openStudy('lesson')");
+        html=html.replace(/<p>.*?<\/p>/, "<p>"+(key&&opt.realtime?"Live · micro en continu<br>":"")+(!baseline()&&!draftStudy()?"Ton test prépare ton premier cours.":target?"On reprend doucement · "+steps[target][4]:"On commence par ton prénom.")+"</p>");
       }
       if (page >= 2) f.innerHTML = "";
       if (page == 2) {
@@ -2497,7 +2903,7 @@
           "<small>Évolution</small><h1>Tes <em>échanges.</em></h1>" +
           (!local ? "<p>Historique temporaire</p>" : "");
         if (!r) {
-          html += trends();
+          html += btn(draftStudy()?"Reprendre la séance":baseline()?"Mon radar":"Test d’entrée","openStudy()")+trends();
           html +=
             logs
               .map(
@@ -2570,6 +2976,7 @@
             btn("Refaire", "quiz=0;draw()", 7);
         }
       }
+      if(page===5)html=studyPage(f,t);
       if (page == 4) {
         html = prefs();
         f.innerHTML =
@@ -2694,6 +3101,7 @@
     function clearLogs() {
       if (confirm("Effacer tous les bilans ?")) {
         logs = [];
+        studies = [];
         lesson = null;
         index = -1;
         save();
