@@ -26,7 +26,10 @@ test("une erreur revient à 1, 3, 7 puis 16 jours, et repart au lendemain après
   C.reviewTarget(list, t, false, now + 4 * day);
   assert.equal(t.due, C.civilDay(now) + 5);
   for (let i = 0; i < 4; i++) C.reviewTarget(list, t, true, t.due * day);
-  assert.equal(list.length, 0);
+  // Four quizzes alone no longer retire a target.
+  assert.equal(list.length,1);
+  assert.equal(t.stage,3);
+  assert.equal(t.state,"drilled");
 });
 test("pas de doublon, et une phrase réutilisée vaut un rappel", () => {
   const list = [];
@@ -134,4 +137,67 @@ test("Une séance achevée remplace son brouillon même si elle a changé de dat
   const draft={study:1,k:0,time:10,done:false,answers:[]};
   const done={...draft,startedAt:10,time:22,done:true};
   assert.deepEqual(C.mergeSessions([draft],[done,draft]),[done]);
+});
+
+const correction={kind:"error",ruleKey:"responsible-for",said:"I am responsible of a team",
+  form:"I am responsible for a team.",why:"Responsible est suivi de for.",skill:1,
+  quiz:["Responsible ___ sales","of","for","On dit responsible for.",2]};
+const reuse={voice:true,q:"What do you do at work?",a:"Now I’m responsible for training two colleagues."};
+test("James → miroir J+3 → Déclic J+7 → réemploi différent et vérifié",()=>{
+  const memory=[], log={time:now,turns:[{a:correction.said}]};
+  const {ids}=C.integrateReport(memory,log,{targets:[correction]},[],now);
+  const t=memory[0];
+  assert.equal(t.state,"spotted");
+  assert.equal(t.ruleKey,correction.ruleKey);
+  assert.ok(!C.mirrorTarget(t,correction.said,now));
+  assert.ok(C.mirrorTarget(t,"Um, I'm responsible for a team!",now));
+  assert.equal(t.state,"mirrored");
+  assert.equal(t.due,C.civilDay(now)+3);
+  assert.ok(C.reviewTarget(memory,t,true,now));
+  assert.equal(t.state,"drilled");
+  assert.equal(t.stage,2);
+  assert.ok(!C.reviewTarget(memory,t,true,now));
+  assert.deepEqual(C.memoryPlan(memory,now+6*day),[]);
+  assert.equal(C.memoryPlan(memory,now+7*day)[0].id,t.id);
+  const r={time:now+7*day,turns:[reuse],liveMode:true};
+  assert.deepEqual(C.integrateReport(memory,r,{verifiedTargetIds:ids},ids).verified,ids);
+  assert.equal(t.state,"autonomous");
+  assert.equal(t.proof.quote,reuse.a);
+  assert.equal(C.dueTargets(memory,now+60*day).length,0);
+  assert.equal(C.cleanTargets(memory)[0].state,"autonomous");
+});
+test("Une identification seule, un indice ou une fausse citation ne valide rien",()=>{
+  const list=[], t=C.addTarget(list,correction,now), ids=[t.id];
+  const later=now+7*day;
+  for(const turn of [{...reuse,hint:true},{...reuse,demo:true},{...reuse,followedModel:true},
+      {...reuse,a:correction.said},{...reuse,a:correction.form},{...reuse,a:"Um, "+correction.form},{...reuse,a:"I'm responsible of a project."},
+      {...reuse,q:"Say: I am responsible for sales",a:"I am responsible for sales"}]){
+    C.integrateReport(list,{time:later,turns:[turn]},{verifiedTargetIds:ids},ids);
+    assert.equal(t.state,"spotted");
+  }
+  C.integrateReport(list,{time:later,turns:[reuse]},{verifiedTargetIds:["inventé"],targets:[correction]},ids);
+  assert.equal(list.length,1);
+  assert.equal(t.state,"spotted");
+  assert.equal(C.noticeUse(list,reuse,later),1);
+  assert.equal(t.proof.by,"local");
+});
+test("Migration et rechute : la même carte reprend au lendemain",()=>{
+  const old={...correction,stage:2,due:C.civilDay(now)};
+  const list=C.cleanTargets([old,old]);
+  assert.equal(list.length,1);
+  assert.equal(list[0].state,"drilled");
+  const id=list[0].id;
+  C.addTarget(list,correction,now);
+  assert.equal(list[0].id,id);
+  assert.equal(list[0].due,C.civilDay(now)+1);
+  assert.equal(list[0].stage,0);
+});
+test("Mot demandé à James : en mémoire jusqu’au réemploi personnel",()=>{
+  const list=[],said="I need a devis";
+  const word={...correction,kind:"word",ruleKey:"quote",form:"quote",said,
+    why:"Un devis se dit quote.",quiz:["Can you send a ___?","quote","chair","Demander un devis.",1]};
+  const {ids}=C.integrateReport(list,{time:now,turns:[{a:said}]},{targets:[word]},[]);
+  assert.equal(ids.length,1);
+  assert.equal(C.noticeUse(list,{q:"Can you say quote?",a:"I want a quote"},now+day),0);
+  assert.equal(C.noticeUse(list,{a:"Please send me a quote"},now+day),1);
 });

@@ -51,42 +51,142 @@
   // Mémoire des erreurs de conversation et des mots demandés.
   const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
   const validQuiz = (q) => Array.isArray(q) && q.length === 5 && q.slice(0, 4).every((x) => typeof x === "string" && x.trim()) && [1, 2].includes(q[4]);
+  // Calendar days, not elapsed 24-hour periods. A quiz can never establish autonomy.
+  const STATES = ["spotted","mirrored","drilled","autonomous"];
+  const keyOf = s => normalize(s).replace(/[^a-z0-9éàèùç]+/g,"-").slice(0,100);
+  const targetId = (kind,form) => kind + ":" + encodeURIComponent(normalize(form).replace(/[\ud800-\udfff]/g,""));
   function cleanTargets(list) {
     if (!Array.isArray(list)) return [];
-    const seen = new Set();
-    return list.filter((t) => {
-      const ok = t && text(t.form, 300) && ["error", "word"].includes(t.kind) && Number.isFinite(t.due) &&
-        Number.isInteger(t.stage) && t.stage >= 0 && t.stage < INTERVALS.length && validQuiz(t.quiz);
-      const id = ok && t.kind + ":" + normalize(t.form);
-      if (!ok || seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    });
+    const result=[];
+    for (const t of list) {
+      if (!t || !text(t.form,300) || !["error","word"].includes(t.kind) || !validQuiz(t.quiz) ||
+          !Number.isFinite(t.due) || !Number.isInteger(t.stage) || t.stage<0 || t.stage>=INTERVALS.length) continue;
+      const item={...t,id:text(t.id,1500)||targetId(t.kind,t.form),
+        ruleKey:text(t.ruleKey,100)||keyOf(t.form),
+        state:STATES.includes(t.state)?t.state:t.stage?"drilled":"spotted"};
+      const i=result.findIndex(x=>x.id===item.id||(x.kind===item.kind&&normalize(x.form)===normalize(item.form)));
+      if(i<0)result.push(item);
+      else if((item.changed||0)>(result[i].changed||0))result[i]=item;
+    }
+    return result;
   }
-  function addTarget(targets, { kind, form, said, why, quiz, skill }, now = Date.now()) {
-    form = text(form, 300);
-    if (!form || !validQuiz(quiz)) return null;
-    const old = targets.find((t) => t.kind === kind && normalize(t.form) === normalize(form));
-    const next = { kind, form, said: text(said, 300), why: text(why, 500), quiz, skill: Number.isInteger(skill) ? skill : null, stage: 0, due: civilDay(now) + 1 };
-    if (old) return Object.assign(old, next);
+
+  function addTarget(targets, {kind,ruleKey,form,said,why,quiz,skill}, now=Date.now()) {
+    form=text(form,300);
+    if (!form || !["word","error"].includes(kind) || !validQuiz(quiz))return null;
+    const key=text(ruleKey,100);
+    const old=targets.find(t=>t.kind===kind&&(normalize(t.form)===normalize(form)||
+      (kind==="error"&&key&&key===t.ruleKey&&normalize(t.said)===normalize(said))));
+    const next={id:old?.id||targetId(kind,form),kind,ruleKey:key||old?.ruleKey||keyOf(form),
+      form,said:text(said,300),why:text(why,500),quiz,skill:Number.isInteger(skill)&&skill>=0&&skill<8?skill:null,
+      stage:0,due:civilDay(now)+1,state:"spotted",changed:now,spotted:civilDay(now)};
+    if(old){
+      if(old.changed>now)return old;
+      delete old.proof;delete old.lastDrill;
+      return Object.assign(old,next);
+    }
     targets.unshift(next);
     return next;
   }
-  const dueTargets = (targets, now = Date.now()) => targets.filter((t) => t.due <= civilDay(now)).sort((a, b) => a.due - b.due);
-  // Réussite : rappel plus lointain, puis acquis. Échec : retour au lendemain.
-  function reviewTarget(targets, target, ok, now = Date.now()) {
-    const at = targets.indexOf(target);
-    if (at < 0) return;
-    if (!ok) target.stage = 0;
-    else if (++target.stage >= INTERVALS.length) { targets.splice(at, 1); return; }
-    target.due = civilDay(now) + INTERVALS[target.stage];
+  const dueTargets=(targets,now=Date.now())=>targets.filter(t=>t.state!=="autonomous"&&t.due<=civilDay(now))
+    .sort((a,b)=>a.due-b.due);
+
+  function nextReviewTime(t){
+    const d=new Date(t.due*DAY);
+    return new Date(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()).getTime();
   }
-  // Une phrase due réutilisée spontanément vaut un rappel réussi.
-  function noticeUse(targets, said, now = Date.now()) {
-    const words = " " + normalize(said) + " ";
-    const used = dueTargets(targets, now).filter((t) => words.includes(" " + normalize(t.form) + " "));
-    used.forEach((t) => reviewTarget(targets, t, true, now));
-    return used.length;
+  function reviewTarget(targets,t,ok,now=Date.now()){
+    if(!targets.includes(t)||t.state==="autonomous")return false;
+    const today=civilDay(now);
+    if(ok&&t.lastDrill===today)return false;
+    t.stage=ok?Math.min(t.stage+1,INTERVALS.length-1):0;
+    t.state=ok?"drilled":"spotted";
+    t.lastDrill=today;t.due=today+INTERVALS[t.stage];t.changed=now;
+    return true;
+  }
+
+  const wordsOf=s=>normalize(s).replace(/\bi'm\b/g,"i am").replace(/\bit's\b/g,"it is")
+    .replace(/\bcan't\b/g,"cannot").replace(/\bi'll\b/g,"i will")
+    .replace(/\bi've\b/g,"i have").replace(/\b(don|doesn|didn)'t\b/g,(_,v)=>v.slice(0,-1)+" not")
+    .match(/[\p{L}\p{N}']+/gu)||[];
+  const lineOf=s=>wordsOf(s).join(" ");
+  const contains=(s,phrase)=>!!phrase&&(" "+s+" ").includes(" "+phrase+" ");
+  function mirrorMatch(form,answer){
+    const a=wordsOf(form),b=wordsOf(answer);
+    if(!a.length||!b.length)return false;
+    if(a.join(" ")===b.join(" "))return true;
+    // Allow hesitation and an immediate restart, never drop the corrected preposition.
+    const simple=b.filter((w,i)=>!["um","uh","erm"].includes(w)&&(!i||w!==b[i-1]));
+    return simple.join(" ")===a.join(" ");
+  }
+  function mirrorTarget(t,answer,now=Date.now()){
+    if(!t||t.state!=="spotted"||!mirrorMatch(t.form,answer))return false;
+    t.state="mirrored";t.stage=1;t.due=civilDay(now)+3;t.changed=now;
+    return true;
+  }
+
+  function matchesUse(t,turn){
+    if(!turn||turn.demo||turn.hint||turn.followedModel||turn.assisted||
+       ["aidé","à revoir","avec indice","exemple"].includes(turn.result))return false;
+    const utterance=lineOf(turn.a), form=lineOf(t.form), wrong=lineOf(t.said);
+    if(!form||!utterance||mirrorMatch(t.form,turn.a)||contains(utterance,wrong)||contains(lineOf(turn.q),utterance))return false;
+    if(utterance.split(" ").length<3)return false;
+    if(t.kind==="word")return contains(utterance,form)&&!contains(lineOf(turn.q),form);
+    const before=wordsOf(t.said), after=wordsOf(t.form);
+    let start=0,end=after.length,oldEnd=before.length;
+    while(start<Math.min(end,oldEnd)&&after[start]===before[start])start++;
+    while(end>start&&oldEnd>start&&after[end-1]===before[oldEnd-1]){end--;oldEnd--}
+    // Anchor a changed word to the verb before it, or to the following word.
+    const left=start>0&&after[start-1];
+    const anchor=left&& !["i","we","he","she","you","they","it"].includes(left);
+    const from=anchor?start-1:start;
+    const to=Math.min(after.length,Math.max(end,from+2));
+    const phrase=after.slice(from,to).join(" ");
+    if(!phrase||contains(lineOf(turn.q),phrase))return false;
+    if(contains(utterance,form))return true;
+    if(end===start)return contains(utterance,phrase)&&to-from>=2;
+    if(contains(utterance,phrase)&&to-from>=2)return true;
+    const replacement=after.slice(start,end).join(" ");
+    const rejected=before.slice(start,oldEnd).join(" ");
+    return !!left&&!anchor&&!!rejected&&end-start===1&&replacement.length>=4&&
+      !contains(utterance,rejected)&&contains(utterance,left+" "+replacement);
+  }
+
+  function noticeUse(targets,turn,now=Date.now(),verifiedIds=null){
+    if(typeof turn==="string")turn={a:turn};
+    let count=0;
+    for(const t of dueTargets(targets,now)){
+      if(verifiedIds!==null&&!verifiedIds.includes(t.id))continue;
+      if(!matchesUse(t,turn))continue;
+      t.state="autonomous";t.stage=Math.min(3,t.stage+1);t.changed=now;
+      t.proof={quote:text(turn.a,1500),time:now,voice:!!turn.voice,by:verifiedIds===null?"local":"James"};
+      count++;
+    }
+    return count;
+  }
+
+  function integrateReport(targets,record,result,offered,now=Date.now()){
+    const ids=[], verified=[];
+    const mine=record.turns.filter(t=>!t.demo&&t.a?.trim());
+    const approved=Array.isArray(result.verifiedTargetIds)?result.verifiedTargetIds:[];
+    for(const id of offered){
+      const target=targets.find(t=>t.id===id);
+      if(!approved.includes(id)||!target||target.changed>record.time)continue;
+      if(mine.some(turn=>noticeUse(targets,turn,record.time,[id])))verified.push(id);
+    }
+    const items=Array.isArray(result.targets)?result.targets.slice(0,3):[];
+    for(const item of items){
+      if(!item||!text(item.ruleKey,100)||!text(item.why,500)||!text(item.said,300)||
+         !mine.some(t=>lineOf(t.a)===lineOf(item.said))||lineOf(item.form)===lineOf(item.said))continue;
+      const q=item.quiz, quiz=Array.isArray(q)?q:[q?.question,q?.a,q?.b,q?.reason,q?.correct];
+      const target=addTarget(targets,{...item,quiz},record.time||now);
+      if(target&&!ids.includes(target.id))ids.push(target.id);
+    }
+    return {ids,verified};
+  }
+
+  function memoryPlan(targets,time){
+    return dueTargets(targets,time).slice(0,3).map(t=>({id:t.id,form:t.form,ruleKey:t.ruleKey,skill:t.skill}));
   }
 
   function plan(minutes, tired) {
@@ -309,6 +409,7 @@
     validStudy, readableLog, microphoneEvidence, clientTargets,
     mergeSpeech, isIOS, detectSilence, resolveVoiceAction, toWav16k, clientSessions, mergeSessions,
     levelOf, cefr, normalize, civilDay, scoreTrials, oralRadar, cleanTargets, addTarget,
+    nextReviewTime, integrateReport, mirrorMatch, mirrorTarget, matchesUse, memoryPlan,
     dueTargets, reviewTarget, noticeUse, plan, opener, liveSetup,
   };
 })();

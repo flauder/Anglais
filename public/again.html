@@ -903,6 +903,7 @@
     document.addEventListener("visibilitychange",()=>{
       if(!document.hidden || step<0)return;
       if(streamSession){if(!streamSession.mute)toggleMic();return}
+      if(mirror)return showReport();
       if(!paused)pauseTurn();
     });
     function reply(simple, text) {
@@ -971,6 +972,7 @@
         release();
         rec=null;
         if(action==="send"){
+          if(mirror)return answerMirror(text);
           if(session || !page)submitText(text,true);
           else reply(text.split(/\s+/).length<5,text);
           return;
@@ -1387,6 +1389,8 @@
       const review=ranked.find(x=>x.axis!==primary.axis&&x.trials.some(a=>!correctItem(a)))||ranked.find(x=>x!==primary)||primary;
       const rotate=ranked[(completed.length+2)%ranked.length];
       const plan=[];
+      // Keep timed recall separate from the bank and its CEFR evidence.
+      plan.memory=Core.memoryPlan(targets,time);
       const reminder=(due.find(c=>!completed.slice(0,2).some(r=>r.queue.includes(c.id)))||due[0])?.id;
       const example=primary.trials.find(a=>!correctItem(a)&&a.id!==reminder)?.id;
       const history=studies.flatMap(r=>r.answers).filter(a=>!a.skip);
@@ -1429,8 +1433,10 @@
       const queue=supplement?bank.filter(i=>i.axis===2).sort((a,b)=>a.level-b.level).slice(0,4).map(i=>i.id):mode==="daily"?dailyPlan():[];
       if(mode==="daily"&&!queue.length)return;
 
-      const target=mode==="daily"?oralGoal():0;
+      const recall=queue.memory?.[0];
+      const target=mode==="daily"?(recall?.skill??oralGoal()):0;
       const r={study:1,k:0,turns:[],mode,supplement,queue,target,answers:[],time:Date.now(),date:dayKey(),done:false};
+      if(recall)r.recallId=recall.id;
       studies.unshift(r);
       if(mode==="entry")queue.push(nextEntry(r));
       save();openStudy("work");
@@ -1518,10 +1524,26 @@
       plot(first,"#c9acff",true);plot(all,"#2ee5d4",false);
       return svg+'</svg>';
     }
+    function answerRecall(choice){
+      const r=draftStudy(),target=targets.find(t=>t.id===r?.recallId);
+      if(!r||!target||r.recallResult||studyView!=="work")return;
+      const ok=choice===target.quiz[4];
+      r.recallResult=ok?"ok":"miss";
+      Core.reviewTarget(targets,target,ok);
+      save();draw();
+    }
     function studyPage(footer,tools){
       tools.innerHTML=btn("Fermer","go(0)",6);
       const base=baseline(),r=draftStudy(),latest=studies.find(x=>x.done);
       const action=(label,fn)=>footer.innerHTML=btn(label,fn,8,"pill");
+      const recall=r?.recallId&&targets.find(t=>t.id===r.recallId&&t.state!=="autonomous");
+      if(recall&&studyView==="work"&&!r.recallDone){
+        const q=recall.quiz;
+        if(!r.recallResult)return '<small>De ta conversation · rappel</small><h1>'+esc(q[0])+'</h1><div class="answers">'+
+          [1,2].map(n=>'<button class="round" onclick="answerRecall('+n+')">'+esc(q[n])+'</button>').join("")+'</div>';
+        action("Continuer","draftStudy().recallDone=true;save();draw()");
+        return '<small>Rappel · '+(r.recallResult==="ok"?"Bien vu":"À reprendre")+'</small><h1>'+esc(q[q[4]])+'</h1><p>'+esc(q[3])+'</p>';
+      }
       if(r&&studyView==="work"&&r.answers.length===r.queue.length)studyView="feedback";
       if(r&&studyView==="feedback"){
         action(r.answers.length===r.queue.length?"Voir mon bilan":"Continuer","continueStudy()");
@@ -1574,7 +1596,7 @@
         action("À moi d’essayer","beginStudy('daily')");
         const error=priority.trials.find(a=>!correctItem(a)&&!plan.includes(a.id));
         const lesson=error?byId.get(error.id):bank.filter(i=>i.axis===target.axis&&!plan.includes(i.id)).sort((a,b)=>Math.abs(a.level-target.level)-Math.abs(b.level-target.level))[0];
-        return '<small>Cours du jour · '+coursePlan().minutes+' min</small><h1>'+areas[target.axis]+'</h1><p>Objectif · '+aims[target.axis]+'.</p>'+methodCard(target)+'<article><small>'+(error?"À reprendre ensemble":"Un exemple pour commencer")+'</small>'+
+        return '<small>Cours du jour · '+coursePlan().minutes+' min</small><h1>'+areas[target.axis]+'</h1><p>Objectif · '+aims[target.axis]+'.</p>'+(plan.memory.length?'<p>On commence par une phrase de ta dernière révision.</p>':'')+methodCard(target)+'<article><small>'+(error?"À reprendre ensemble":"Un exemple pour commencer")+'</small>'+
           (lesson?'<p>'+esc(lesson.audio||lesson.q)+'</p>'+(error?'<p>Ta réponse · '+esc(error.text||"Je ne sais pas")+'</p>':'')+'<b>'+esc(lesson.answer)+'</b><p>'+esc(lesson.why)+'</p>':'')+
           '</article><article><small>Ta séance</small><p>'+coursePlan().phases.map(([name,min],k)=>(k+1)+'. '+name+' · '+min+' min').join('<br>')+'</p><p>Deux essais ciblés, une révision et un exercice pour entretenir tes acquis. Puis on passe à la conversation.</p></article>'+bridge(oralGoal());
       }
@@ -2077,7 +2099,11 @@
       if(kind==="emma")return object({line:str,fr:str,hint:str,pass:flag,assisted:flag});
       const item=object({question:str,a:str,b:str,reason:str,correct:{type:"integer",enum:[1,2]}});
       const dimension=object({band:str,quote:str,note:str});
+      const target=object({kind:{type:"string",enum:["error","word"]},ruleKey:str,form:str,said:str,why:str,
+        quiz:item,skill:{type:"integer",minimum:-1,maximum:7}});
       return object({
+        targets:{type:"array",items:target,maxItems:3},
+        verifiedTargetIds:{type:"array",items:str},
         understanding:dimension,vocabulary:dimension,grammar:dimension,
         win:str,fix:str,level:str,next:str,memory:str,expression:str,lesson:str,
         passes:{type:"array",items:flag},
@@ -2140,7 +2166,7 @@
       }
     }
     function dueRecords(){
-      return logs.filter(r=>r.ai&&!r.demo&&r.report&&r.due<=Date.now()).sort((a,b)=>a.due-b.due);
+      return logs.filter(r=>r.ai&&!r.demo&&r.report&&!r.targetIds?.length&&r.due<=Date.now()).sort((a,b)=>a.due-b.due);
     }
     function learningContext(){
       if(!opt.memory)return null;
@@ -2156,7 +2182,7 @@
         }
       }
       const course=courseHistory().find(r=>r.mode==="daily"&&!r.supplement);
-      return {dailyPractice:course?{focus:aims[byId.get(course.queue[0]).axis],goal:steps[course.target][4],support:course.answers.filter(correctItem).length<3}:null,skills:skills.filter(x=>x.alone+x.help+x.retry),
+      return {dueTargets:Core.memoryPlan(targets,Date.now()),dailyPractice:course?{focus:aims[byId.get(course.queue[0]).axis],goal:steps[course.target][4],support:course.answers.filter(correctItem).length<3}:null,skills:skills.filter(x=>x.alone+x.help+x.retry),
         revisions:[...new Set([...Core.dueTargets(targets).slice(0,3).map(t=>t.form),...dueRecords().slice(0,3).map(r=>r.report.expression)])]};
     }
     function context() {
@@ -2196,7 +2222,7 @@
               resume: r.report.memory,
               conseil: r.report.next,
               niveau: r.report.level,
-              revision: r.due <= Date.now() ? r.report.expression : null,
+              revision: !r.targetIds?.length && r.due <= Date.now() ? r.report.expression : null,
             }))
         : [];
       return (
@@ -2272,12 +2298,16 @@
         voice,
       });
       current = null;
-      if(!demo&&!turns.at(-1).hint&&Core.noticeUse(targets,value))save();
+      if(!session&&!demo&&Core.noticeUse(targets,turns.at(-1)))save();
       if(!session){
         const turn=turns.at(-1);
         const pass=demo||acceptsLocal(turn);
         const f=pass?null:localFeedback(turn);
-        if(f?.kind==="fix"){Core.addTarget(targets,{kind:"error",form:f.better,said:turn.a,why:f.why,quiz:f.quiz,skill:turn.skill});save()}
+        if(f?.kind==="fix"&&!demo){
+          const t=Core.addTarget(targets,{kind:"error",form:f.better,said:turn.a,why:f.why,quiz:f.quiz,skill:turn.skill});
+          if(t)turn.targetId=t.id;
+          save();
+        }
         turn.result=demo?"exemple":turn.hint?"avec indice":"entraînement";
         if(pass&&(!turn.hint||turn.followedModel))rung=Math.min(steps.length-1,rung+1);
         if((opt.length && turns.length>=opt.length)||turns.length>=40)return finish();
@@ -2293,6 +2323,7 @@
       problems = new Map();
     async function analyze(r) {
       if (!key || pending.has(r)) return;
+      const offered=opt.memory?Core.memoryPlan(targets,r.time||Date.now()):[];
       pending.add(r);
       problems.delete(r);
       draw();
@@ -2303,7 +2334,8 @@
             " Tu es James. Analyse en français uniquement les réponses a. Cite un exemple exact, repère stratégies d’évitement et acquis fragiles, conseille Emma pour la suite. Ajoute understanding, vocabulary, grammar. Pour chacune, quote doit reproduire une réponse a entière exactement, note donne une observation concise en français sur cette citation, sans note chiffrée ni niveau, band vaut A1 à C2 si au moins trois phrases personnelles variées sans aide permettent réellement une estimation, sinon chaîne vide. Si aucune preuve, laisse ces trois champs vides. Dans fix cite les mots exacts puis la correction et sa raison simple en français. Si la phrase est correcte propose une variante signalée comme telle. Dans next donne un seul défi concret. Dans memory note la forme cible à faire réutiliser demain. Pour level, distingue vocabulaire, grammaire et compréhension de la consigne. CECRL estimé seulement si plusieurs productions variées sans aide le permettent, sinon indique ce qui reste à observer. Ne déduis pas la compréhension orale du texte. Dans les exercices cible la correction avec un nouvel exemple. Aucun diagnostic vocal. Propose " +
             opt.tasks +
             ' mini questions de réemploi variées, réponse correcte alternée. Format JSON {"win":"réussite observée","fix":"correction expliquée ou enrichissement","level":"estimation prudente","next":"prochaine action","memory":"résumé court","expression":"expression anglaise","lesson":"explication française","quiz":[{"question":"phrase à trou","a":"choix A","b":"choix B","reason":"explication","correct":1}]}. correct vaut 1 ou 2. passes contient un booléen par réponse dans le même ordre. Données ' +
-            JSON.stringify(r.turns),
+            " Ajoute targets (0 à 3, erreur prioritaire en premier). Chaque said est une réponse a entière recopiée exactement, jamais une question q. kind error pour erreur certaine, word pour mot manquant. ruleKey stable, form phrase corrigée courte et naturelle ou mot, why en français, quiz un objet question/a/b/reason/correct dans un contexte différent, skill entier 0 à 7 ou -1. Ignore les exemples, ne crée aucune erreur fictive. verifiedTargetIds contient uniquement les id ci-dessous réemployés correctement dans une phrase personnelle sans aide ni imitation, sinon []. Ne valide pas une simple répétition. Cibles dues : "+
+            JSON.stringify(offered)+" Échange : "+JSON.stringify(r.turns),
           true,
         );
         if(Array.isArray(result?.quiz))result.quiz=result.quiz.map(q=>Array.isArray(q)?q:[q?.question,q?.a,q?.b,q?.reason,q?.correct]);
@@ -2326,6 +2358,13 @@
           });
           r.nextStep=pos;
         }
+        if(!logs.includes(r))return;
+        const memory=Core.integrateReport(targets,r,result,offered.map(t=>t.id));
+        r.targetIds=memory.ids;
+        r.verifiedTargetIds=memory.verified;
+        // Never persist unverified model claims as evidence.
+        delete result.targets;
+        delete result.verifiedTargetIds;
         r.updatedAt=Date.now();
         r.report = result;
         r.due = Date.now() + opt.review * 86400000;
@@ -2406,6 +2445,8 @@
       return {expression:skillName(t),lesson:f.why,quiz:[f.quiz],retrySkill:t.skill};
     }
     function lessonFor(r){
+      const t=targets.find(t=>r.targetIds?.includes(t.id)&&t.state!=="autonomous");
+      if(t)return targetLesson(t,r);
       return r.report?.quiz?.length?r.report:localLesson(r);
     }
     function retrySkill(skill){
@@ -2433,6 +2474,13 @@
         out+='<p><b>'+label+level+'</b><br>« '+shortQuote(item.quote)+' »<br>'+esc(item.note)+'</p>';
       }
       return out?'<details open><summary>Compétences observées</summary>'+out+'<p>Repères sur le texte, sans évaluation de la prononciation.</p></details>':'';
+    }
+    function memorySummary(r){
+      const labels={spotted:"Repérée",mirrored:"Répétée avec Emma",drilled:"En révision",autonomous:"Réutilisée sans aide"};
+      const items=targets.filter(t=>r.targetIds?.includes(t.id)||r.verifiedTargetIds?.includes(t.id));
+      return items.length?'<article><small>Mes phrases · suivi actuel</small>'+items.map(t=>
+        '<p><b>'+esc(t.form)+'</b><br>'+labels[t.state]+(t.state==="autonomous"?
+          ' · « '+esc(t.proof?.quote||t.form)+' »':' · rappel le '+new Date(t.due*86400000).toLocaleDateString("fr-FR",{timeZone:"UTC"}))+'</p>').join("")+'</article>':"";
     }
     function summaryCard(r){
       if(r.client){
@@ -2987,9 +3035,32 @@
         return false;
       }
     }
+    let mirror=null;
+    function showReport(){
+      mirror=null;
+      if(history.state?.emmaSession)history.back();
+      index=0;
+      go(2);
+    }
+    function answerMirror(value){
+      const state=mirror;
+      if(!state?.target||state.done)return;
+      stop();
+      state.done=true;
+      state.ok=Core.mirrorTarget(state.target,value);
+      if(state.ok){
+        state.record.due=Core.nextReviewTime(state.target);
+        state.record.updatedAt=Date.now();
+        shineUntil=performance.now()+850;
+        save();
+      }
+      draw();
+      setTimeout(()=>{if(mirror===state)showReport()},900);
+    }
     function finish() {
       if (step < 0) return;
-      if (history.state?.emmaSession) history.back();
+      if(mirror)return showReport();
+      const interactive=!!history.state?.emmaSession;
       liveRetry = null;
       if (streamSession) {
         endStream();
@@ -3000,7 +3071,10 @@
         busy = false;
       }
       stop();
-      if (!turns.length) return go(page);
+      if (!turns.length){
+        if(interactive)history.back();
+        return go(page);
+      }
       logs.unshift({
         time: Date.now(),
         ai: session,
@@ -3019,11 +3093,27 @@
         const focus=feedbackFor(logs[0]).focus;
         if(focus && (focus.f.kind==="fix"||focus.t.hint))logs[0].nextStep=focus.t.skill;
       }
-      // Never truncate existing history on save.
+      const r=logs[0];
+      if(!session)r.targetIds=turns.map(t=>t.targetId).filter(Boolean);
       save();
-      index = 0;
-      go(2);
-      if (session) analyze(logs[0]);
+      index=0;
+      if(!interactive||!sound||r.demo||document.hidden){
+        showReport();
+        if(session)analyze(r);
+        return;
+      }
+      const state=mirror={record:r};
+      paused=false;
+      const ready=()=>{
+        if(mirror!==state)return;
+        const target=r.targetIds?.map(id=>targets.find(t=>t.id===id)).find(t=>t?.kind==="error"&&t.state==="spotted");
+        if(!target)return showReport();
+        state.target=target;
+        current={line:target.form};
+        play("One last try. Say it with me. "+target.form);
+      };
+      if(session)analyze(r).then(ready);
+      else ready();
     }
     const esc = (x) =>
       String(x)
@@ -3083,6 +3173,18 @@
         "--a",
         ["#2EE5D4", "#ffbf9f", "#92efdb", "#FFD166", "#2EE5D4"][page],
       );
+      if(mirror){
+        c.hidden=false;
+        t.innerHTML="";
+        n.innerHTML=btn("Passer","showReport()",null,"");
+        f.innerHTML=mirror.target&&!mirror.done&&status!=="Emma parle"?
+          btn(rec?"Finir":"Parler","listen()",rec?0:3,"pill"):"";
+        $("#copy").innerHTML=mirror.target?
+          '<small>'+esc(mirror.done?(mirror.ok?"Bravo · rappel dans 3 jours":"On la reprendra ensemble"):status||"Une dernière phrase")+'</small>'+
+          '<h1 lang="en">'+esc(mirror.target.form)+'</h1><p>Redis cette phrase à voix haute.</p>':
+          '<small>Avec Emma</small><p>James relit ton échange…</p>';
+        return;
+      }
       c.hidden = page >= 2 || step == 3;
       t.innerHTML = live
         ? btn(turns.length ? "Terminer" : "Quitter", "finish()", 6)
@@ -3184,7 +3286,7 @@
         } else {
           const own=personal(r);
           html='<small>Bilan · '+esc(r.date)+' · '+sourceLabel(r)+'</small><h1>'+title(r)+'</h1>'+
-            summaryCard(r)+'<article><details '+(opt.details?"open":"")+'><summary>Relire l’échange</summary>'+
+            summaryCard(r)+memorySummary(r)+'<article><details '+(opt.details?"open":"")+'><summary>Relire l’échange</summary>'+
             r.turns.map(t=>'<p>'+esc(t.q)+'</p><b>'+esc(t.a)+'</b>'+(t.demo?' · exemple':'')).join("")+
             '</details></article>'+btn("Tous mes bilans","index=-1;draw()",null,"");
           f.innerHTML=!r.client && own.length && lessonFor(r)
@@ -3337,10 +3439,9 @@
       }
     }
     draw();
-    function targetLesson(){
-      const target=Core.dueTargets(targets)[0];
+    function targetLesson(target=Core.dueTargets(targets)[0],owner=logs.find(r=>r.targetIds?.includes(target?.id))){
       return target?{expression:target.form,lesson:target.kind==="word"?"Un mot que tu as cherché.":"Une phrase à reprendre. Tu avais dit « "+target.said+" ».",
-        quiz:[target.quiz],retrySkill:target.skill??undefined,target}:null;
+        quiz:[target.quiz],retrySkill:target.skill??undefined,target,owner}:null;
     }
     function markMiss(record){
       if(!record)return;
@@ -3358,17 +3459,18 @@
           Core.reviewTarget(targets,lesson.target,!lesson.missed);
           save();
         }
-        let r = logs.find((r) => r.report === lesson);
+        let r = lesson.owner || logs.find((r) => r.report === lesson);
         if (r) {
           if(r.retry){
             r.retry=false;
             r.reviews=0;
-          }else if(!r.due||r.due<=Date.now()){
+          }else if(!lesson.missed&&r.lastReviewDay!==Core.civilDay(Date.now())){
             r.reviews=(r.reviews||0)+1;
-          }else {draw();return;}
+          }
+          r.lastReviewDay=Core.civilDay(Date.now());
           r.updatedAt=Date.now();
-          r.due =
-            Date.now() + 86400000 * Math.min(30, opt.review * 2 ** r.reviews);
+          r.due=lesson.target?Core.nextReviewTime(lesson.target):
+            Date.now()+86400000*Math.min(30,opt.review*2**(r.reviews||0));
           save();
         }
       }
@@ -3390,7 +3492,7 @@
       let correct = i == (lesson ? lesson.quiz[quiz][4] : [1, 2, 1][quiz]);
       if(correct && opt.motion && !reduced.matches)$("#feedback").animate?.([{color:"#FFD166"},{color:"#2EE5D4"}],950);
       if(!correct && lesson?.target)lesson.missed=true;
-      if(!correct && lesson)markMiss(logs.find(r=>r.report===lesson));
+      if(!correct && lesson)markMiss(lesson.owner||logs.find(r=>r.report===lesson));
       $("#feedback").textContent =
         (correct ? "Exact ! " : "Réessaie. ") +
         (lesson?.quiz || quizData)[quiz][3];
