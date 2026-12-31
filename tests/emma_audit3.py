@@ -94,7 +94,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(root))) 
     assert t.evaluate("sockets.length") == 6
     # Un choix manuel de l'ancien modèle est respecté ensuite.
     t.evaluate("go(0);pref('liveModel','gemini-3.8-live')")
-    assert t.evaluate("JSON.parse(localStorage.againPrefs).liveMigrated")
+    t.reload()
+    assert t.evaluate("opt.liveModel") == "gemini-3.8-live"
     assert not t.errors, t.errors
     print("Modèle Live, repli, jetons et mot demandé OK")
     browser.close()
