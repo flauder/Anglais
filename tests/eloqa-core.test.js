@@ -224,3 +224,10 @@ test("situations 8 à 23 : les réponses hors sujet, répétées ou en français
     assert.ok(!C.onTopic(k,s),k+" "+s);
   assert.ok(!C.onTopic(24,"I think so because")&&!C.onTopic(3,"I think so because"));
 });
+
+test("l'exigence monte avec les étapes", () => {
+  assert.ok(C.longEnough(0,"Sam")&&C.longEnough(undefined,"Yes"));
+  assert.ok(!C.longEnough(7,"Yes")&&C.longEnough(9,"It’s nine o’clock."));
+  assert.ok(!C.longEnough(20,"I agree with you")&&C.longEnough(20,"The risk is that we lose time."));
+  assert.equal(new Set([0,6,14].map(C.expectation)).size,3);
+});

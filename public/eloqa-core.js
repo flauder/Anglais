@@ -480,7 +480,18 @@
     return TOPICS[k - 8].test(s);
   }
 
+  // Ce qu'Emma attend d'une réponse selon l'étape, de A1 vers B2.
+  const expectation = (k) => k < 6 ? "Un mot peut suffire." :
+    k < 14 ? "Attends une phrase complète, même simple. Un mot seul ne suffit plus." :
+    "Attends une idée développée : une raison, un exemple ou une nuance, avec un mot de liaison (because, although, however, so, while). Une réponse d’un mot ou sans justification ne suffit pas. À ce niveau, tes répliques peuvent compter trois phrases, avec un vocabulaire B1 à B2, un avis ou une objection courtoise.";
+  // Garde-fou si le modèle valide trop vite.
+  const longEnough = (k, answer) => {
+    const n = normalize(answer).split(" ").filter(Boolean).length;
+    return n >= (!Number.isInteger(k) || k < 6 ? 1 : k < 14 ? 3 : 6);
+  };
+
   globalThis.EloqaCore = {
+    expectation, longEnough,
     onTopic,
     validStudy, readableLog, microphoneEvidence, clientTargets,
     mergeSpeech, isIOS, detectSilence, resolveVoiceAction, toWav16k, clientSessions, mergeSessions,
