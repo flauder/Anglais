@@ -55,7 +55,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert not t.locator("nav input").input_value()
         hit("Et toi, Emma ?")
         assert "pancakes" in section()
-        assert t.evaluate("turns.at(-1).hint")
+        # Demander un mot n'est pas une aide sur la phrase, mais le mot rejoint les révisions.
+        assert t.evaluate("!turns.at(-1).hint && targets.some(x=>x.kind==='word'&&x.form==='swim')")
         hit("Terminer")
         assert len(logs()[0]["turns"]) == 3
         assert not errors, errors

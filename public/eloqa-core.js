@@ -144,7 +144,8 @@
   function reviewTarget(targets,t,ok,now=Date.now()){
     if(!targets.includes(t)||t.state==="autonomous")return false;
     const today=civilDay(now);
-    if(ok&&t.lastDrill===today)return false;
+    // Réviser en avance ne fait pas avancer le calendrier.
+    if(ok&&(t.lastDrill===today||t.due>today))return false;
     t.stage=ok?Math.min(t.stage+1,INTERVALS.length-1):0;
     t.state=ok?"drilled":"spotted";
     t.lastDrill=today;t.due=today+INTERVALS[t.stage];t.changed=now;
@@ -266,6 +267,7 @@
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: opt.silence, startOfSpeechSensitivity: opt.sensitivity } },
+        contextWindowCompression: { slidingWindow: {} },
         sessionResumption: handle ? { handle } : {},
       },
     };
@@ -451,7 +453,35 @@
     return sorted.filter(r=>!draft(r)||r===keep);
   }
 
+  // Situations 8 à 23, hors connexion : mots attendus et phrase anglaise plausible.
+  const TOPICS = [
+    /^(?=.*\b(?:could|can|may|i'd like|i would like)\b)(?=.*\b(?:water|drink|please|glass|bottle|tea|coffee|juice)\b)/,
+    /\b(?:it's|it is)\b|\bo'clock\b|\bhalf past\b|\bquarter (?:to|past)\b|\b(?:am|pm)$/,
+    /\bby (?:bus|car|train|bike|metro|tube|tram|motorbike|scooter|subway|underground|taxi|boat)\b|\bon foot\b|\b(?:i|we) (?:usually |often |always |sometimes )?(?:drive|walk|cycle|take|ride|catch|work from home)\b/,
+    /\b(?:i|we)(?:'d| would)? (?:also |just |really )?(?:need|want|like|have to buy|am looking for)\b|\bi'm looking for\b|\b(?:could|can) i (?:have|get)\b/,
+    /\b(?:table|reservation|reserve|book)\b/,
+    /\b(?:i|we)(?:'m| am|'re| are)? (?:\w+ly |also |often |always )?(?:work|manage|lead|help|sell|make|build|run|teach|analy[sz]e|write|design|organi[sz]e|answer|drive|cook|create|develop|support|train|plan|prepare|check|repair|a|an|the|in|responsible|working|managing|leading)\b/,
+    /\b(?:there is|there's|there are|there was)\b|\b(?:problem|issue|broken|missing|wrong|error|mistake|late|delayed)\b|\b(?:doesn't|isn't|can't|not) work/,
+    /\b(?:could|can|shall|would|may) (?:we|you|i|it)\b|\b(?:how|what) about\b|\binstead\b|\blet's\b/,
+    /\b(?:i|we) (?:\w+ly |just |also )?(?:\w{2,}ed|built|made|wrote|led|ran|did|was|were|had|got|won|sent|began|set|sold|taught|found)\b/,
+    /\b(?:i|we)(?:'d| would| could| should)\b/,
+    /\bthan\b|\bwhereas\b|\bas \w+ as\b|\b(?:more|less|better|worse)\b|\b(?:but|while)\b/,
+    /\b(?:but|however|although|disagree|not sure|not convinced|don't (?:think|agree))\b/,
+    /\b(?:risk|might|could|may|danger|delay|lose|miss|fail)\b/,
+    /\bfor (?:example|instance)\b|\bsuch as\b|\b(?:last|when|once)\b/,
+    /\b(?:although|though|because|think|believe|would|could|should|if)\b/,
+    /\b(?:could|might|would|if|suggest|compromise|both|instead)\b|\blet's\b/,
+  ];
+  const FRENCH = new Set("je tu il elle nous vous ils elles suis es est sommes êtes sont un une des les le la du et avec pour dans que qui pas mon ma mes ton ta c'est j'ai mais ou sur au aux".split(" "));
+  function onTopic(k, answer) {
+    const s = normalize(answer), words = s.split(" ").filter(Boolean), different = new Set(words);
+    if (!TOPICS[k - 8] || different.size < (k === 9 ? 2 : 3) || different.size * 2 < words.length) return false;
+    if (words.filter((w) => FRENCH.has(w)).length >= 2 || /[éèêàùçœ]/.test(s) && words.some((w) => FRENCH.has(w))) return false;
+    return TOPICS[k - 8].test(s);
+  }
+
   globalThis.EloqaCore = {
+    onTopic,
     validStudy, readableLog, microphoneEvidence, clientTargets,
     mergeSpeech, isIOS, detectSilence, resolveVoiceAction, toWav16k, clientSessions, mergeSessions,
     levelOf, cefr, normalize, civilDay, scoreTrials, estimateAbility, nextAssessmentItem, similarity, oralMetrics, oralRadar, cleanTargets, addTarget,

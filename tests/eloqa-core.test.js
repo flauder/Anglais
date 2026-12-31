@@ -160,11 +160,17 @@ test("James → miroir J+3 → Déclic J+7 → réemploi différent et vérifié
   assert.ok(C.mirrorTarget(t,"Um, I'm responsible for a team!",now));
   assert.equal(t.state,"mirrored");
   assert.equal(t.due,C.civilDay(now)+3);
-  assert.ok(C.reviewTarget(memory,t,true,now));
-  assert.equal(t.state,"drilled");
-  assert.equal(t.stage,2);
+  // Réviser le jour même ne saute pas d'étape : la phrase revient bien à J+3.
   assert.ok(!C.reviewTarget(memory,t,true,now));
-  assert.deepEqual(C.memoryPlan(memory,now+6*day),[]);
+  assert.equal(t.state,"mirrored");
+  assert.equal(t.due,C.civilDay(now)+3);
+  assert.deepEqual(C.memoryPlan(memory,now+2*day),[]);
+  assert.equal(C.memoryPlan(memory,now+3*day)[0].id,t.id);
+  assert.ok(C.reviewTarget(memory,t,true,now+3*day));
+  assert.equal(t.state,"drilled");
+  assert.equal(t.due,C.civilDay(now)+10);
+  assert.ok(!C.reviewTarget(memory,t,true,now+3*day));
+  t.due=C.civilDay(now)+7;
   assert.equal(C.memoryPlan(memory,now+7*day)[0].id,t.id);
   const r={time:now+7*day,turns:[reuse],liveMode:true};
   assert.deepEqual(C.integrateReport(memory,r,{verifiedTargetIds:ids},ids).verified,ids);
@@ -207,4 +213,14 @@ test("Mot demandé à James : en mémoire jusqu’au réemploi personnel",()=>{
   assert.equal(ids.length,1);
   assert.equal(C.noticeUse(list,{q:"Can you say quote?",a:"I want a quote"},now+day),0);
   assert.equal(C.noticeUse(list,{a:"Please send me a quote"},now+day),1);
+});
+
+test("situations 8 à 23 : les réponses hors sujet, répétées ou en français sont refusées", () => {
+  const good=["Could I have some water, please?","It’s nine o’clock.","I go by bus.","I need some bread.","I’d like a table for two.","I work with a small team.","There is a problem with the order.","Could we meet on Tuesday?","I finished a project last week.","I would make our meetings shorter.","Working from home is quieter than the office.","I see your point, but I need more time.","The risk is that we might miss the deadline.","For example, our last project took twice as long.","Although it costs more, I think it will save time.","We could start small while keeping the main plan."];
+  const varied=["Can I get a glass of water","It is half past ten","I usually drive to work","We need two tickets","Can we book for four","I manage a digital team","The printer is not working","How about Friday instead","We launched a new website","I'd hire two people","The train is faster than the car","I'm not sure I agree","We could lose a client","When I tried it, sales went up","I think they would like the idea","Let's do both, one after the other"];
+  good.forEach((s,i)=>assert.ok(C.onTopic(i+8,s),s));
+  varied.forEach((s,i)=>assert.ok(C.onTopic(i+8,s),s));
+  for(let k=8;k<24;k++)for(const s of ["bla bla bla","je suis un chat","I risk","","blue green red","but but but but","je pense que but would could"])
+    assert.ok(!C.onTopic(k,s),k+" "+s);
+  assert.ok(!C.onTopic(24,"I think so because")&&!C.onTopic(3,"I think so because"));
 });
