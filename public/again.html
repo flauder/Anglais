@@ -1183,7 +1183,35 @@
       (r.mode==="entry"?r.answers.every((a,k)=>byId.get(a.id).axis===schedule[k%5])&&
         (r.done?r.answers.length===20&&r.queue.length===20:r.answers.length<20&&r.queue.length===r.answers.length+1)
         :r.queue.length===4&&r.answers.length<=4&&(!r.done||r.answers.length===4));
-    const archive=()=>[...logs,...studies];
+    // Keep unrecognised records intact for export and future recovery.
+    let isolated=[];
+    const archive=()=>[...logs,...studies,...isolated];
+    function readableLog(r){
+      return r!=null&&r.study!==1&&[0,1,2].includes(r.k)&&typeof r.date==="string"&&
+        Array.isArray(r.turns)&&r.turns.every(t=>typeof t?.q==="string"&&typeof t.a==="string")&&
+        (!r.report||(Array.isArray(r.report.quiz)&&r.report.quiz.every(q=>Array.isArray(q)&&
+          q.slice(0,4).every(x=>typeof x==="string"&&x.trim())&&[1,2].includes(q[4]))));
+    }
+    function microphoneSummary(){
+      const samples=[];
+      for(const r of logs){
+        if(!r.ai||r.demo)continue;
+        for(const t of [...r.turns].reverse()){
+          if(t.voice!==true||t.demo||!t.a.trim()||!["autonome","aidé","à revoir"].includes(t.result))continue;
+          samples.push(t);
+          if(samples.length===12)break;
+        }
+        if(samples.length===12)break;
+      }
+      const alone=t=>t.result==="autonome"&&!t.hint&&!t.followedModel;
+      const total=samples.length;
+      const title=total<3?"Encore "+(3-total)+" réponse(s) au micro à évaluer avec Gemini.":
+        samples.filter(alone).length+" sur "+total+" réponses évaluées réussies sans aide.";
+      return '<article><small>Autonomie au micro</small><p>'+title+'</p>'+
+        '<p>Seules les 12 dernières réponses vocales évaluées comptent ici. Le radar inclut aussi les échanges écrits.</p>'+
+        (total?'<details><summary>Mes réponses au micro</summary>'+samples.map(t=>'<p>'+esc(t.a)+' · '+
+          (alone(t)?"sans aide":t.result==="à revoir"?"à revoir":"avec aide")+'</p>').join("")+'</details>':'')+'</article>';
+    }
     const baseline=()=>studies.find(r=>r.mode==="entry"&&r.done);
     const draftStudy=()=>studies.find(r=>!r.done);
     const correctItem=a=>!!a&&!a.skip&&cleanAnswer(a.text)===cleanAnswer(byId.get(a.id).answer);
@@ -1490,7 +1518,7 @@
         (data[2].score===null?btn("Compléter l’écoute","beginStudy('audio')",null,""):'')+'</article>';
       const review=byId.get(plan[2]);
       html+='<article><small>'+(today?"Demain":"Aujourd’hui")+' · '+coursePlan().minutes+' minutes</small><p>1. '+areas[target.axis]+' · '+aims[target.axis]+'.<br>2. Révision · '+aims[review.axis]+'.<br>3. Mise en pratique avec Emma.</p><p>Le prochain cours sera ajusté après tes réponses.</p></article>';
-      html+=weekReport(today,data);
+      html+=microphoneSummary()+weekReport(today,data);
       if(today)html+=bridge(today.target)+btn("Pratiquer avec Emma","retrySkill("+today.target+")",null,"");
       html+='<article><small>Les preuves</small>'+data.map(x=>'<details><summary>'+x.name+' · '+(x.score===null?"à tester":Core.cefr(x.score)+" · "+x.ok+"/"+x.trials.length+" réussis")+'</summary>'+x.trials.map(studyDetail).join("")+'</details>').join("")+
         oralEvidence().map(x=>'<details><summary>'+x.name+' · '+(x.never?"non évaluée":Core.cefr(x.score))+'</summary><p>'+x.about+'.</p>'+(x.never?'':x.proofs.length?x.proofs.map(p=>'<div class="proof"><small>'+p.band+' estimé</small><p>« '+shortQuote(p.quote)+' »</p><p>'+esc(p.note)+'</p></div>').join(""):'<p>Se remplit après une conversation avec Gemini comptant au moins trois phrases variées sans aide.</p>')+'</details>').join("")+
@@ -1506,9 +1534,10 @@
       local = true;
     try {
       const history=JSON.parse(localStorage.againLogs||"[]");
-      if(!Array.isArray(history)||!history.every(r=>Array.isArray(r?.turns)))throw Error();
+      if(!Array.isArray(history))throw Error();
       studies=history.filter(validStudy);
-      logs=history.filter(r=>!validStudy(r));
+      logs=history.filter(readableLog);
+      isolated=history.filter(r=>!validStudy(r)&&!readableLog(r));
       rate = Number(localStorage.againRate) || rate;
       sound = localStorage.againSound !== "false";
     } catch {
@@ -2639,34 +2668,19 @@
         let list = JSON.parse(await file.text());
         const saved = Array.isArray(list) ? list.filter(r=>Array.isArray(r?.eloqaTargets)).flatMap(r=>r.eloqaTargets) : [];
         if (Array.isArray(list)) list = list.filter(r=>!Array.isArray(r?.eloqaTargets));
-        if (
-          !Array.isArray(list) ||
-          !list.every(
-            (r) =>
-              [0, 1, 2].includes(r.k) &&
-              typeof r.date === "string" &&
-              Array.isArray(r.turns) &&
-              r.turns.every(
-                (t) => typeof t.a === "string" && typeof t.q === "string",
-              ) &&
-              (!r.report ||
-                (Array.isArray(r.report.quiz) &&
-                  r.report.quiz.every(
-                    (q) => Array.isArray(q) && q.slice(0,4).every(x=>typeof x==="string"&&x.trim()) && [1, 2].includes(q[4]),
-                  ))),
-          )
-        )
-          throw Error();
+        if(!Array.isArray(list)||(!saved.length&&!list.some(r=>validStudy(r)||readableLog(r))))throw Error();
         let seen = new Set(archive().map((r) => JSON.stringify(r)));
         let added = list.filter((r) => !seen.has(JSON.stringify(r)));
         if(added.length + logs.length > 300 && !confirm("Plus de 300 bilans. Continuer l’import ?"))return;
         studies.push(...added.filter(validStudy).filter(r=>r.done||!draftStudy()));
         studies.sort((a,b)=>b.time-a.time);
-        logs.push(...added.filter(r=>!validStudy(r)));
+        logs.push(...added.filter(readableLog));
+        const damaged=added.filter(r=>!validStudy(r)&&!readableLog(r));
+        isolated.push(...damaged);
         logs.sort((a,b)=>(b.time||0)-(a.time||0));
         targets=Core.cleanTargets([...targets,...saved]);
         save();
-        if(!warned)alert(added.length + " bilans importés");
+        if(!warned)alert((added.length-damaged.length)+" bilans importés"+(damaged.length?" · "+damaged.length+" entrées isolées":""));
       } catch {
         alert("Fichier de bilans invalide");
       }
@@ -3033,7 +3047,7 @@
         let r = logs[index];
         html =
           "<small>Évolution</small><h1>Tes <em>échanges.</em></h1>" +
-          (!local ? "<p>Historique temporaire</p>" : "");
+          (!local ? "<p>Historique temporaire</p>" : isolated.length?"<p>"+isolated.length+" entrée(s) illisible(s) conservée(s) dans la sauvegarde. Les autres bilans restent accessibles.</p>":"");
         if (!r) {
           html += btn(draftStudy()?"Reprendre la séance":baseline()?"Mon radar":"Test d’entrée","openStudy()")+trends();
           html +=
@@ -3245,6 +3259,7 @@
       if (confirm("Effacer tous les bilans ?")) {
         logs = [];
         studies = [];
+        isolated = [];
         targets = [];
         lesson = null;
         index = -1;
