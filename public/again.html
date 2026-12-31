@@ -540,7 +540,7 @@
         "I think I could…",
       ],
     ];
-    let paused=false, quietTimer, voiceTimer;
+    let paused=false, quietTimer, voiceTimer, helpStage=0;
     function audioRoute(type){
       try{if(navigator.audioSession)navigator.audioSession.type=type}catch{}
     }
@@ -581,7 +581,23 @@
       ["What did you do yesterday?", "Qu’as-tu fait hier ?", "Yesterday, I…", "I went to the park.", "Raconter au passé"],
       ["What will you do tomorrow?", "Que feras-tu demain ?", "Tomorrow, I’ll…", "I'll visit my sister.", "Parler de tes projets"],
       ["Which do you prefer, the sea or the mountains? Why?", "Mer ou montagne ? Pourquoi ?", "I prefer… because…", "I prefer the sea because I love swimming.", "Justifier un choix"],
-      ["If you had a free day, what would you do and why?", "Si tu avais une journée libre, que ferais-tu et pourquoi ?", "I’d… because…", "I'd travel because I love exploring.", "Imaginer et argumenter"]
+      ["If you had a free day, what would you do and why?", "Si tu avais une journée libre, que ferais-tu et pourquoi ?", "I’d… because…", "I'd travel because I love exploring.", "Imaginer et argumenter"],
+      ["Can you ask for water?", "Demande de l’eau.", "Could I have…", "Could I have some water, please?", "Demander poliment"],
+      ["What time is it?", "Dis l’heure.", "It’s…", "It’s nine o’clock.", "Donner l’heure"],
+      ["How do you get to work?", "Parle de ton trajet.", "I go by…", "I go by bus.", "Décrire un trajet"],
+      ["What do you need at the shop?", "Fais un achat.", "I need…", "I need some bread.", "Faire un achat"],
+      ["Can you book a table?", "Réserve une table.", "I’d like…", "I’d like a table for two.", "Réserver"],
+      ["What do you do at work?", "Présente ton travail.", "I work…", "I work with a small team.", "Parler de son travail"],
+      ["Can you explain a small problem?", "Explique un problème.", "There is…", "There is a problem with the order.", "Signaler un problème"],
+      ["Ask for a different time.", "Propose un autre horaire.", "Could we…", "Could we meet on Tuesday?", "Changer un rendez-vous"],
+      ["Tell me about a project you finished.", "Raconte un projet terminé.", "I finished…", "I finished a project last week.", "Raconter une réalisation"],
+      ["What would you change at work?", "Propose un changement.", "I would…", "I would make our meetings shorter.", "Proposer une amélioration"],
+      ["Compare two ways of working.", "Compare deux façons de travailler.", "Working from home…", "Working from home is quieter than the office.", "Comparer"],
+      ["Why do you disagree?", "Exprime un désaccord courtois.", "I see your point, but…", "I see your point, but I need more time.", "Nuancer un désaccord"],
+      ["What is the main risk?", "Explique un risque.", "The risk is…", "The risk is that we might miss the deadline.", "Expliquer un risque"],
+      ["Give an example to support your idea.", "Donne un exemple.", "For example…", "For example, our last project took twice as long.", "Illustrer un avis"],
+      ["How would you persuade your team?", "Convaincs ton équipe.", "Although…, I think…", "Although it costs more, I think it will save time.", "Argumenter avec nuance"],
+      ["Which compromise would you suggest?", "Propose un compromis.", "We could…, while…", "We could start small while keeping the main plan.", "Négocier un compromis"]
     ];
     let rung=0, opening=0, liveMode=false;
     function position(ai){
@@ -604,7 +620,7 @@
       ["Imagine a day just for you. What would you do and why?","Imagine une journée rien que pour toi. Tu ferais quoi et pourquoi ?","« I’d… » veut dire « Je… » au conditionnel. Ajoute une raison avec « because »."]
     ];
     function question(retry=false){
-      let [line,fr,tip]=prompts[rung];
+      let [line,fr,tip]=prompts[rung]||[steps[rung][0],steps[rung][1],"Tu peux commencer par « "+steps[rung][2]+" ». "];
       const prev=turns.at(-1), a=prev?.a||"";
       const guided={line,fr,hint:steps[rung][2],tip,example:steps[rung][3]};
       if(!prev && rung && logs.length)return {...guided,...Core.opener(opt.name.trim(),logs.length,new Date().getHours(),steps[rung])};
@@ -623,14 +639,14 @@
           ["The sea or the mountains?","Tell me what you love about your choice."],
           ["A whole day off. Imagine that!","Start with one thing you'd love to do."]
         ];
-        return {...guided,line:f?.kind==="fix"?"You could say: "+model:gently[rung][+repeated],
+        return {...guided,line:f?.kind==="fix"?"You could say: "+model:gently[rung]?.[+repeated]||guided.line,
           fr:f?.kind==="fix"?f.why:fr,example:model,assisted:true};
       }
       if(prev.hint && prev.skill===rung && !prev.followedModel){
         const again=["Now introduce yourself in your own words.","Tell me where you live in your own words.",
           "And one more thing you like?","What else do you do on Sundays?","What else did you do yesterday?",
           "Any other plans for tomorrow?","Tell me why you'd pick that one.","What else would you do, and why?"];
-        return {...guided,line:again[rung],fr:["Présente-toi avec tes mots.","Dis où tu habites avec tes mots.",
+        return {...guided,line:again[rung]||guided.line,fr:["Présente-toi avec tes mots.","Dis où tu habites avec tes mots.",
           "Une autre chose que tu aimes ?","Et le dimanche, tu fais quoi d’autre ?","Qu’as-tu fait d’autre hier ?",
           "D’autres projets pour demain ?","Pourquoi ce choix ?","Et quoi d’autre, et pourquoi ?"][rung]};
       }
@@ -685,19 +701,26 @@
     const wordRequest=value=>value.trim().match(/^(?:comment (?:on dit|dit-on|dire)|how (?:do you|can i) say)\s+(.+?)\s*(?:en anglais|in english)?[ ?!.]*$/i);
     function support(example="",note=""){
       if(!current||busy||step<0)return;
-      stop();
-      used=help=true;
-      current.example=example||current.example||current.hint;
-      if(note)current.assisted=true;
-      current.note=note||current.tip||"Tu peux reprendre cette phrase et changer un mot.";
-      status="Prends ton temps";
-      draw();
+      stop();help=true;
+      helpStage=Math.min(3,helpStage+1);
+      if(helpStage===1&&!example){used=false;current.note="Traduction · "+current.fr;status="Prends ton temps";draw();return}
+      if(helpStage===2&&!example){
+        used=true;current.note="Commence par quelques mots, puis ajoute ton idée.";
+        current.example=(current.hint||steps[rung][2]).split(/\s+/).slice(0,3).join(" ");
+      }else{
+        used=true;current.assisted=true;
+        current.example=example||steps[rung][3];
+        current.note=note||"Écoute cette phrase, puis change un détail pour la faire tienne.";
+      }
+      status="Prends ton temps";draw();
     }
     async function findWords(term,voice){
       const words=new Map(Object.entries({nager:"swim",lire:"read",voyager:"travel",danser:"dance",marcher:"walk",cuisiner:"cook",courir:"run",travailler:"work",dormir:"sleep",musique:"music",cinéma:"cinema",plage:"beach",mer:"sea",montagne:"mountain",demain:"tomorrow",hier:"yesterday","aujourd’hui":"today","j’aime lire":"I like reading.","j’aime nager":"I like swimming.","faire du vélo":"ride a bike","faire du sport":"exercise","se promener":"go for a walk","du vélo":"cycling","j’habite à":"I live in…"}));
       const keyWord=term.toLowerCase().replace(/'/g,"’").replace(/[«»"]/g,"").trim();
       const show=(example,note)=>{
+        current.wordHelp=true;
         support(example,note);
+        used=false;current.assisted=false;
         if(voice&&sound&&current?.example)hearExample();
       };
       const remember=example=>{
@@ -748,7 +771,12 @@
       const original=turn.a.trim();
       const a=original.replace(/’/g,"'").replace(/\s+/g," ").replace(/[.!?]+$/,"").trim();
       const k=turn.skill;
-      if(!Number.isInteger(k)||!localTasks[k])return null;
+      if(!Number.isInteger(k)||!steps[k])return null;
+      if(k>=8){
+        const words=Core.normalize(original).split(/\s+/);
+        const valid=words.length>=3&&!/^(?:i don.t know|no idea|je ne sais pas)/i.test(original);
+        return {kind:valid?"use":"model",original,win:valid?"Tu as formulé une réponse personnelle.":"",better:steps[k][3],why:"Reprends une idée personnelle avec une phrase courte.",goal:steps[k][4],quiz:localTasks[k%localTasks.length].slice(1)};
+      }
       const [goal,blank,x,y,reason,key]=localTasks[k];
       const quiz=[blank,x,y,reason,key];
       const model=steps[k][3];
@@ -833,7 +861,7 @@
     function pace(){
       const last=turns.at(-1), next=Math.min(steps.length-1,rung+(last?.hint?0:1));
       return "Objectif discret : "+steps[rung][4]+". Un mot peut suffire. Après réussite sans aide, amène naturellement cet objectif dans le même fil : "+steps[next][4]+". En cas de difficulté, reste au même niveau et change d’approche. Reformule discrètement une erreur dans ta réponse. "+
-      (liveMode?"Démarre par "+(rung&&logs.length?question().line:prompts[rung][0])+" Laisse du temps et progresse à son rythme vers "+steps.slice(rung+1).map(x=>x[4]).join(", "):
+      (liveMode?"Démarre par "+(rung&&logs.length?question().line:(prompts[rung]?.[0]||steps[rung][0]))+" Laisse du temps et progresse à son rythme vers "+steps.slice(rung+1).map(x=>x[4]).join(", "):
       "pass est vrai si le message répond à la réplique précédente. Si besoin d’aide, marque assisted vrai, évite toute nouvelle question et donne un exemple dans hint. Sinon assisted vaut faux. Dans hint donne toujours une réponse anglaise complète plausible, courte et adaptée à ta nouvelle réplique. Dans fr donne le sens en français.");
     }
     function start(target) {
@@ -848,6 +876,7 @@
       failure = "";
       busy = false;
       turns = [];
+      helpStage=0;
       used = help = opt.tips;
       step = 0;
       if (liveMode) openStream();
@@ -1121,7 +1150,14 @@
     const aims=["choisir la forme juste","retrouver le bon mot","repérer les mots clés à l’oreille","comprendre un message","construire une phrase"];
     const stages=["Bases","Quotidien","Autonomie","Nuances"];
     const schedule=[0,1,3,4,2];
+    const entryCount=schedule.length*6;
     const bank=[
+      ["rA0", 3, "A0", "Sur une porte, ‘EXIT’ indique…", "la sortie", ["l’entrée", "les toilettes", "la caisse"], "Exit signifie sortie.", ""],
+      ["rC1a", 3, "C1", "‘The figures are preliminary and subject to revision.’ Que faut-il comprendre ?", "Elles pourraient changer", ["Elles sont définitives", "Elles sont fausses", "Elles ont été supprimées"], "Preliminary et subject to revision annoncent une réserve.", ""],
+      ["rC1b", 3, "C1", "‘Despite reservations, the board endorsed the proposal.’ Que s’est-il passé ?", "La proposition a été approuvée avec des réserves", ["Elle a été rejetée", "Elle a été reportée", "Elle a été approuvée sans réserve"], "Despite reservations nuance l’approbation.", ""],
+      ["pA0", 4, "A0", "Complète une salutation : Good ___", "morning", ["table", "blue", "chair"], "Good morning sert à saluer le matin.", ""],
+      ["pC1a", 4, "C1", "Nuance poliment : ___ I see your point, I remain unconvinced.", "Although", ["Because", "Unless", "Therefore"], "Although introduit une concession.", ""],
+      ["pC1b", 4, "C1", "Complète : Had we known earlier, we ___ acted differently.", "would have", ["will have", "had", "are"], "Inversion hypothétique au passé.", ""],
       ["e0", 0, "A1", "I ___ Sam.", "am", ["is", "are", "be"], "Avec I, le verbe be donne I am.", ""],
       ["e1", 0, "A1", "They ___ my friends.", "are", ["is", "am", "be"], "Au pluriel, utilise they are.", ""],
       ["e2", 0, "A1", "She ___ a sister.", "has", ["have", "having", "haves"], "Avec she, have devient has.", ""],
@@ -1279,7 +1315,7 @@
       const title=total<3?"Encore "+(3-total)+" réponse(s) au micro à évaluer avec Gemini.":
         samples.filter(alone).length+" sur "+total+" réponses évaluées réussies sans aide.";
       return '<article><small>Autonomie au micro</small><p>'+title+'</p>'+
-        '<p>Seules les 12 dernières réponses vocales évaluées comptent ici. Le radar inclut aussi les échanges écrits.</p>'+
+        '<p>Seules les 12 dernières réponses vocales évaluées comptent ici. Le radar oral exclut les réponses au clavier.</p>'+
         (total?'<details><summary>Mes réponses au micro</summary>'+samples.map(t=>'<p>'+esc(t.a)+' · '+
           (alone(t)?"sans aide":t.result==="à revoir"?"à revoir":"avec aide")+'</p>').join("")+'</details>':'')+'</article>';
     }
@@ -1292,11 +1328,11 @@
       return areas.map((name,axis)=>{
         const seen=new Set(), trials=[];
         for(const r of sets)for(const a of [...r.answers].reverse()){
-          if(a.skip||byId.get(a.id).axis!==axis||seen.has(a.id)||trials.length===8)continue;
+          if(a.skip||byId.get(a.id).axis!==axis||seen.has(a.id)||trials.length===6)continue;
           seen.add(a.id);trials.push(a);
         }
         const score=Core.scoreTrials(trials.map(a=>({level:byId.get(a.id).level,ok:correctItem(a)})));
-        return {axis,name,trials,score,ok:trials.filter(correctItem).length};
+        return {axis,name,trials,score,ok:trials.filter(correctItem).length,source:axis===4?"Production guidée":base?.answers.length===20?"Reconnaissance ancienne · provisoire":"Reconnaissance (QCM)"};
       });
     }
     function rankAreas(data){
@@ -1411,15 +1447,13 @@
       return plan;
     }
     function nextEntry(r){
-      const axis=schedule[r.answers.length%5];
-      const prior=r.answers.filter(a=>byId.get(a.id).axis===axis&&!a.skip);
-      const last=prior.at(-1);
-      const level=last?Math.max(1,Math.min(5,byId.get(last.id).level+(correctItem(last)?1:-1))):2;
+      const axis=schedule[r.answers.length%schedule.length];
+      const prior=r.answers.filter(a=>byId.get(a.id).axis===axis).map(a=>({
+        id:a.id,level:byId.get(a.id).level,ok:correctItem(a),seen:false}));
       const old=new Set(studies.filter(x=>x!==r).flatMap(x=>x.queue));
       const pool=bank.filter(i=>i.axis===axis&&!r.queue.includes(i.id));
-      const cost=i=>10*Math.abs(i.level-level)+Number(old.has(i.id));
-      pool.sort((a,b)=>cost(a)-cost(b));
-      return pool[0].id;
+      const unseen=pool.filter(i=>!old.has(i.id));
+      return Core.nextAssessmentItem(unseen.length?unseen:pool,prior)?.id;
     }
     function openStudy(view="home"){
       studyView=view;
@@ -1467,9 +1501,9 @@
       if(!r||studyView!=="work"||r.queue[r.answers.length]!==id||(!skip&&item.audio&&heard!==id))return;
       playing=heard=null;speech?.cancel();
       r.answers.push({id,text:text.trim().slice(0,300),skip});
-      if(r.mode==="entry"&&r.answers.length<20)r.queue.push(nextEntry(r));
+      if(r.mode==="entry"&&r.answers.length<entryCount)r.queue.push(nextEntry(r));
       if(r.mode==="daily")studyView="feedback";
-      else if(r.answers.length===20)return closeStudy(r);
+      else if(r.answers.length===entryCount)return closeStudy(r);
       save();draw();
     }
     function continueStudy(){
@@ -1497,9 +1531,9 @@
       const item=r.report?.[k];
       if(!r.ai||typeof item?.quote!=="string"||!/^(A1|A2|B1|B2|C1|C2)$/.test(item.band)||!item.note)return null;
       const mine=personal(r),quote=item.quote.trim();
-      return hasEvidence(mine)&&mine.some(t=>!t.hint&&t.a.trim()===quote&&quote.split(/\s+/).length>=3)?item:null;
+      return hasEvidence(mine,true)&&mine.some(t=>t.voice&&!t.hint&&Core.similarity(t.a,quote)>=.85&&quote.split(/\s+/).length>=3)?item:null;
     }
-    const oralEvidence=(initial=false)=>Core.oralRadar(logs,oralProof,initial);
+    const oralEvidence=(initial=false)=>Core.oralRadar(logs,oralProof,initial,pronunciation);
     function radar(data){
       const all=[...data,...oralEvidence()], first=[...evidence(true),...oralEvidence(true)], n=all.length;
       const point=(k,v)=>{
@@ -1511,7 +1545,7 @@
       all.forEach((x,k)=>{
         const [u,v]=point(k,5),[a,b]=point(k,6.6);
         const anchor=a>200?"start":a<160?"end":"middle", tx=anchor==="start"?a-14:anchor==="end"?a+14:a;
-        svg+='<path d="M180 138L'+u+' '+v+'" stroke="#ffffff30"/><text x="'+tx+'" y="'+b+'" text-anchor="'+anchor+'" fill="#effaff" font-size="12">'+(x.short||x.name)+'</text><text x="'+tx+'" y="'+(b+14)+'" text-anchor="'+anchor+'" fill="#80e9db" font-size="11">'+(x.never?"non évaluée":Core.cefr(x.score))+'</text>';
+        svg+='<path d="M180 138L'+u+' '+v+'" stroke="#ffffff30"/><text x="'+tx+'" y="'+b+'" text-anchor="'+anchor+'" fill="#effaff" font-size="12">'+(x.short||x.name)+'</text><text x="'+tx+'" y="'+(b+14)+'" text-anchor="'+anchor+'" fill="#80e9db" font-size="11">'+(x.never?"non évaluée":x.score===null?"indicative":Core.cefr(x.score))+'</text>';
       });
       function plot(set,color,base){
         set.forEach(({score},k)=>{
@@ -1550,7 +1584,7 @@
         return '<small>Cours du jour</small><h1>'+ (r.answers.at(-1).skip?"À réécouter":correctItem(r.answers.at(-1))?"Bien vu !":"On le reprend")+'</h1><article>'+studyDetail(r.answers.at(-1))+'</article>';
       }
       if(r&&studyView==="work"){
-        const n=r.answers.length,i=byId.get(r.queue[n]),total=r.mode==="entry"?20:r.queue.length;
+        const n=r.answers.length,i=byId.get(r.queue[n]),total=r.mode==="entry"?entryCount:r.queue.length;
         const pick=value=>"recordItem('"+i.id+"',"+value+")";
         let html='<small>'+(r.mode==="entry"?"Test d’entrée":"Ton cours")+' · '+(n+1)+' / '+total+'</small><progress max="'+total+'" value="'+n+'"></progress><h1>'+areas[i.axis]+'</h1><p>'+esc(i.q)+'</p>';
         if(i.audio){
@@ -1609,11 +1643,19 @@
         (data[2].score===null?btn("Compléter l’écoute","beginStudy('audio')",null,""):'')+'</article>';
       const review=byId.get(plan[2]);
       html+='<article><small>'+(today?"Demain":"Aujourd’hui")+' · '+coursePlan().minutes+' minutes</small><p>1. '+areas[target.axis]+' · '+aims[target.axis]+'.<br>2. Révision · '+aims[review.axis]+'.<br>3. Mise en pratique avec Emma.</p><p>Le prochain cours sera ajusté après tes réponses.</p></article>';
+      const guided=studies.filter(r=>r.done&&r.mode==="daily").flatMap(r=>r.answers).filter(a=>byId.get(a.id)?.axis===4);
+      html+='<article><small>Trois types de preuves</small><p>Reconnaissance · '+base.answers.filter(a=>!a.skip).length+' réponses au test d’entrée.</p><p>Production guidée · '+guided.filter(correctItem).length+'/'+guided.length+' phrases construites en cours.</p><p>Autonomie orale · '+logs.flatMap(r=>r.turns).filter(t=>t.voice&&!t.hint&&!t.demo).length+' réponses au micro sans aide.</p></article>';
+      const spoken=Core.oralMetrics(logs.filter(r=>!r.demo).flatMap(r=>r.turns));
+      html+='<article><small>Vers B2 · repères observables au micro</small><p>'+spoken.utterances+' phrases · '+spoken.meanWords+' mots par phrase · '+spoken.uniqueWords+' mots différents.</p><p>Connecteurs utilisés · '+esc(spoken.connectors.join(", ")||"à découvrir")+'.</p><p>Ces repères décrivent tes réponses et ne constituent pas une note CECRL.</p></article>';
+      html+='<article><small>Prononciation · analyse indicative</small><p>Lis à voix haute « I would like to explain my idea. »</p>'+
+        btn(pronunciationBusy?"Écoute en cours…":"Analyser ma prononciation","checkPronunciation()",7)+
+        (pronunciation?'<p>'+esc(pronunciation.error||pronunciation.score+'/100 · '+pronunciation.verdictFr)+'</p>':'')+
+        '<p>L’audio est transmis à Gemini avec ton accord en appuyant sur le bouton. Ce score ne certifie pas un niveau CECRL.</p></article>';
       html+=microphoneSummary()+weekReport(today,data);
       if(today)html+=bridge(today.target)+btn("Pratiquer avec Emma","retrySkill("+today.target+")",null,"");
       html+='<article><small>Les preuves</small>'+data.map(x=>'<details><summary>'+x.name+' · '+(x.score===null?"à tester":Core.cefr(x.score)+" · "+x.ok+"/"+x.trials.length+" réussis")+'</summary>'+x.trials.map(studyDetail).join("")+'</details>').join("")+
-        oralEvidence().map(x=>'<details><summary>'+x.name+' · '+(x.never?"non évaluée":Core.cefr(x.score))+'</summary><p>'+x.about+'.</p>'+(x.never?'':x.proofs.length?x.proofs.map(p=>'<div class="proof"><small>'+p.band+' estimé</small><p>« '+shortQuote(p.quote)+' »</p><p>'+esc(p.note)+'</p></div>').join(""):'<p>Se remplit après une conversation avec Gemini comptant au moins trois phrases variées sans aide.</p>')+'</details>').join("")+
-        '<details><summary>Comment lire le radar ?</summary><p>5 paliers, de A1 à C1. Sur les 8 derniers exercices distincts par axe, il faut au moins 3 réponses et 2 réussites sur les 3 dernières qui renseignent ce palier. Une réussite compte aussi pour les paliers du dessous, un échec pour ceux du dessus. « Bases » signifie que A1 reste à confirmer. Un axe vide manque de données.</p><p>Les axes de conversation reprennent les 3 dernières estimations de James appuyées sur une phrase exacte.</p><p>Les exercices revus comptent comme entraînement. Ce bilan indicatif est une estimation. Il ne mesure ni la prononciation ni un niveau CECRL certifié.</p></details></article>';
+        oralEvidence().map(x=>'<details><summary>'+x.name+' · '+(x.never?"non évaluée":x.score===null?"indicative":Core.cefr(x.score))+'</summary><p>'+x.about+'.</p>'+(x.never?'':x.proofs.length?x.proofs.map(p=>'<div class="proof"><small>'+p.band+' estimé</small><p>« '+shortQuote(p.quote)+' »</p><p>'+esc(p.note)+'</p></div>').join(""):'<p>Se remplit après une conversation avec Gemini comptant au moins trois phrases variées sans aide.</p>')+'</details>').join("")+
+        '<details><summary>Comment lire le radar ?</summary><p>5 paliers, de A1 à C1. Le test adaptatif pose six questions inédites par axe. Le niveau estimé tient compte de la difficulté et des échecs. « Bases » signifie que A1 reste à confirmer. Un axe vide manque de données.</p><p>Les axes de conversation reprennent uniquement les réponses au micro vérifiées dans les transcriptions.</p><p>Les exercices revus comptent comme entraînement, sans augmenter le score du test d’entrée. Ce bilan indicatif est une estimation. Il ne mesure ni la prononciation ni un niveau CECRL certifié.</p></details></article>';
       return html+btn("Refaire le test","openStudy('intro')",null,"");
     }
 
@@ -2095,12 +2137,13 @@
       const str={type:"string"}, flag={type:"boolean"};
       const object=properties=>({type:"object",properties,required:Object.keys(properties)});
       if(kind==="dictation")return object({transcript:str});
+      if(kind==="pronunciation")return object({score:{type:"integer",minimum:0,maximum:100},transcript:str,verdictFr:str});
       if(kind==="test")return object({ok:flag});
       if(kind==="emma")return object({line:str,fr:str,hint:str,pass:flag,assisted:flag});
       const item=object({question:str,a:str,b:str,reason:str,correct:{type:"integer",enum:[1,2]}});
       const dimension=object({band:str,quote:str,note:str});
       const target=object({kind:{type:"string",enum:["error","word"]},ruleKey:str,form:str,said:str,why:str,
-        quiz:item,skill:{type:"integer",minimum:-1,maximum:7}});
+        quiz:item,skill:{type:"integer",minimum:-1,maximum:23}});
       return object({
         targets:{type:"array",items:target,maxItems:3},
         verifiedTargetIds:{type:"array",items:str},
@@ -2109,6 +2152,40 @@
         passes:{type:"array",items:flag},
         quiz:{type:"array",items:item,minItems:opt.tasks,maxItems:opt.tasks}
       });
+    }
+    let fluencyRound=0, fluencyStarted=0, fluencyRuns=[];
+    function startFluency(){
+      if(step<0||!current)return;
+      fluencyRound=fluencyRound%3+1;
+      if(fluencyRound===1)fluencyRuns=[];
+      fluencyStarted=Date.now();
+      const started=fluencyStarted,limit=[0,45,30,20][fluencyRound];
+      status="Défi 3-2-1 · passage "+fluencyRound+"/3 · parle pendant "+limit+" s";
+      draw();
+      setTimeout(()=>{if(fluencyStarted===started&&step>=0){status="Temps écoulé · termine ta phrase";draw()}},limit*1000);
+    }
+    let pronunciation=(()=>{try{const p=JSON.parse(localStorage.againPronunciation);return Number.isInteger(p?.score)?p:null}catch{return null}})(), pronunciationBusy=false;
+    async function checkPronunciation(){
+      if(pronunciationBusy)return;
+      if(!key){pronunciation={error:"Connecte Gemini dans les réglages pour analyser ta voix."};draw();return}
+      pronunciationBusy=true;draw();
+      let stream,ctx,source,node;
+      const chunks=[];
+      try{
+        audioRoute("play-and-record");
+        stream=await navigator.mediaDevices.getUserMedia({audio:true});
+        ctx=new AudioContext();await ctx.resume();
+        source=ctx.createMediaStreamSource(stream);node=ctx.createScriptProcessor(2048,1,1);
+        node.onaudioprocess=e=>chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        source.connect(node);node.connect(ctx.destination);
+        await new Promise(resolve=>setTimeout(resolve,4500));
+        const bytes=Core.toWav16k(chunks,ctx.sampleRate);
+        let binary="";for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+        const target="I would like to explain my idea.";
+        const result=await ask("Listen to the audio. Give an indicative intelligibility score 0–100 based only on what is audible, verbatim transcript and one concrete French pronunciation tip. Target: "+target,false,key,30000,"pronunciation",btoa(binary));
+        if(Number.isInteger(result.score)&&typeof result.verdictFr==="string"){pronunciation={...result,time:Date.now(),target};try{localStorage.againPronunciation=JSON.stringify(pronunciation)}catch{}}
+      }catch(e){pronunciation={error:e.message||"Analyse indisponible."}}
+      finally{node?.disconnect();source?.disconnect();stream?.getTracks().forEach(t=>t.stop());ctx?.close().catch(()=>{});audioRoute("playback");pronunciationBusy=false;draw()}
     }
     function generationConfig(model,kind){
       const config={responseMimeType:"application/json",responseJsonSchema:replySchema(kind)};
@@ -2263,6 +2340,7 @@
         if(!result.fr)result.fr="Traduction indisponible";
         if(!result.hint)result.hint="Essaie avec quelques mots.";
         current = result;
+        helpStage=0;
         busy = false;
         current.example=current.hint;
         used = help = result.assisted===true || (opt.tips && turns.at(-1)?.result!=="aidé");
@@ -2291,6 +2369,10 @@
           return;
         }
       }
+      if(fluencyStarted&&voice){
+        fluencyRuns.push({round:fluencyRound,seconds:Math.round((Date.now()-fluencyStarted)/1000),words:value.trim().split(/\s+/).length});
+        fluencyStarted=0;
+      }
       turns.push({
         q: current.line, demo, followedModel:!!current.assisted, skill:page?undefined:rung,
         a: value.trim().slice(0, 1500),
@@ -2313,6 +2395,7 @@
         if((opt.length && turns.length>=opt.length)||turns.length>=40)return finish();
         used=help=opt.tips && !turn.hint;
         current=question(!pass);
+        helpStage=0;
         if(current.assisted)used=help=true;
         play();return;
       }
@@ -2458,8 +2541,8 @@
       return clean(a)===clean(b);
     }
     const shortQuote=a=>esc(a.length>140?a.slice(0,137)+"…":a);
-    function hasEvidence(mine){
-      const samples=mine.filter(t=>!t.hint && t.a.trim().split(/\s+/).length>=3);
+    function hasEvidence(mine,voiceOnly=false){
+      const samples=mine.filter(t=>(!voiceOnly||t.voice)&&!t.hint && t.a.trim().split(/\s+/).length>=3);
       return new Set(samples.map(t=>t.q)).size>=3 && new Set(samples.map(t=>t.a.trim().toLowerCase())).size>=3;
     }
     function skillPanel(r,mine){
@@ -2729,7 +2812,7 @@
               a.ready = Date.now();
               if (!resume) ws.send(
                 JSON.stringify({
-                  realtimeInput: { text: page?"Start the conversation now.":"Start with: "+(rung&&logs.length?question().line:prompts[rung][0]) },
+                  realtimeInput: { text: page?"Start the conversation now.":"Start with: "+(rung&&logs.length?question().line:(prompts[rung]?.[0]||steps[rung][0])) },
                 }),
               );
               a.state = "En direct";
@@ -3398,10 +3481,11 @@
             "</h1>" +
             ((opt.translation||help) ? "<p>" + esc(current.fr) + "</p>" : "") +
             btn("Réécouter", "paused=false;sound=true;play()", 7) +
-            btn(help?"Masquer l’aide":thinking?"Prends ton temps · Besoin d’aide ?":"Aide-moi", "if(help){help=false;draw()}else support()") +
+            (rung>=6?btn("Défi fluidité 3-2-1", "startFluency()",7)+(fluencyRuns.length?"<small> "+fluencyRuns.length+"/3 passages enregistrés au micro</small>":""):"") +
+            btn(help?"Aide suivante":thinking?"Prends ton temps · Besoin d’aide ?":"Aide-moi", "support()") +
             (help ? '<article class="coach" aria-live="polite"><small>On le fait ensemble</small>'+
               '<p>'+esc(current.note||current.tip||"Tu peux changer un mot dans cet exemple.")+'</p>'+
-              '<b lang="en">'+esc(current.example||current.hint)+'</b> '+btn("Écouter l’exemple","hearExample()",7)+
+              '<b lang="en">'+esc(helpStage===1?'':current.example||current.hint)+'</b> '+(helpStage>=3?btn("Écouter l’exemple","hearExample()",7):'')+
               '<p>Un mot te manque ? Écris « comment dire… »</p></article>' : "");
           n.innerHTML =
             '<form onsubmit="event.preventDefault();submitText(this.elements.answer.value)"><input name=answer placeholder="Répondre au clavier…" maxlength=1500 required><button>Envoyer</button></form>';

@@ -33,7 +33,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     assert t.evaluate('localStorage.againLogs==="[]" && save()')
     t.wait_for_function("navigator.serviceWorker.controller!==null")
     names=t.evaluate("caches.keys()")
-    assert sorted(names)==['emma:/again.html:v3.1','other-app'],names
+    assert sorted(names)==['emma:/again.html:v3.2','other-app'],names
     for icon in json.loads((root/'emma.webmanifest').read_text())['icons']:
         assert (root/icon['src']).exists()
         assert t.evaluate('async path=> (await caches.match(path))?.ok',icon['src'])

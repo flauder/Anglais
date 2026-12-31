@@ -19,16 +19,62 @@
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
   }
 
-  // trials : du plus récent au plus ancien, { level, ok }.
-  // Une réussite compte pour son palier et ceux du dessous, un échec pour son palier et ceux du dessus.
-  function scoreTrials(trials) {
-    if (trials.length < 3) return null;
-    let score = 0;
-    for (let n = 1; n <= 5; n++) {
-      const recent = trials.filter((t) => (t.ok ? t.level >= n : t.level <= n)).slice(0, 3);
-      if (recent.filter((t) => t.ok).length >= 2) score = n;
+  // 3PL simplifié, réponse au hasard 25 %, avec a priori de débutant.
+  function estimateAbility(trials) {
+    const valid=trials.filter(t=>Number.isFinite(t.level)&&typeof t.ok==="boolean"&&!t.seen);
+    if(!valid.length)return {theta:0,se:Infinity};
+    let best=0,likelihood=-Infinity;
+    for(let theta=-1;theta<=6;theta+=0.05){
+      let value=-((theta-1.5)**2)/8;
+      for(const t of valid){
+        const probability=.25+.75/(1+Math.exp(-1.3*(theta-t.level)));
+        value+=Math.log(t.ok?probability:1-probability);
+      }
+      if(value>likelihood){likelihood=value;best=theta}
     }
+    let information=.25;
+    for(const t of valid){
+      const p=.25+.75/(1+Math.exp(-1.3*(best-t.level)));
+      information+=1.3**2*((1-p)/p)*((p-.25)/.75)**2;
+    }
+    return {theta:best,se:1/Math.sqrt(information)};
+  }
+  function scoreTrials(trials) {
+    const unique=trials.filter(t=>!t.seen);
+    if(unique.length<4)return null;
+    const estimate=estimateAbility(unique);
+    const failuresB1=unique.filter(t=>!t.ok&&t.level===3).length;
+    if(unique.every(t=>t.ok)&&unique.some(t=>t.level>=5))return 5;
+    let score=Math.max(0,Math.min(5,Math.round(estimate.theta)));
+    if(failuresB1>=3)score=Math.min(score,2);
+    if(unique.length<5)score=Math.min(score,3);
+    if(!unique.some(t=>t.level>=4&&t.ok))score=Math.min(score,3);
+    if(!unique.some(t=>t.level>=5&&t.ok))score=Math.min(score,4);
     return score;
+  }
+  function nextAssessmentItem(items, trials) {
+    const asked=new Set(trials.map(t=>t.id));
+    const theta=estimateAbility(trials).theta;
+    const pool=items.filter(i=>!asked.has(i.id));
+    if(trials.length>=5&&trials.every(t=>t.ok)){const summit=pool.filter(i=>i.level===5);if(summit.length)return summit.sort((a,b)=>a.id.localeCompare(b.id))[0]}
+    return pool.sort((a,b)=>Math.abs(a.level-theta)-Math.abs(b.level-theta)||a.id.localeCompare(b.id))[0]||null;
+  }
+  function similarity(a,b){
+    a=normalize(a).replace(/[^\p{L}\p{N} ]/gu,"");b=normalize(b).replace(/[^\p{L}\p{N} ]/gu,"");
+    if(!a||!b)return 0;
+    let row=Array.from({length:b.length+1},(_,i)=>i);
+    for(let i=1;i<=a.length;i++){
+      const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,row[j]+1,row[j-1]+(a[i-1]===b[j-1]?0:1));row=next;
+    }
+    return 1-row[b.length]/Math.max(a.length,b.length);
+  }
+  function oralMetrics(turns){
+    const lines=turns.filter(t=>t.voice&&!t.hint&&!t.demo&&t.a?.trim()).map(t=>normalize(t.a));
+    const words=lines.flatMap(x=>x.match(/[a-z']+/g)||[]);
+    const connectors=words.filter(w=>["because","although","however","therefore","whereas","while","unless"].includes(w));
+    return {utterances:lines.length,meanWords:lines.length?Math.round(words.length/lines.length*10)/10:0,
+      uniqueWords:new Set(words).size,lexicalVariety:words.length?Math.round(new Set(words).size/words.length*100)/100:0,
+      connectors:[...new Set(connectors)]};
   }
 
   const ORAL = [
@@ -37,14 +83,14 @@
     { key: "grammar", name: "Grammaire en conversation", short: "Gram. active", about: "Phrases construites avec Emma" },
   ];
   // proofs(record, key) rend { band, quote, note } uniquement si la citation est vérifiée.
-  function oralRadar(records, proofs, initial = false) {
+  function oralRadar(records, proofs, initial = false, pronunciation = null) {
     const axes = ORAL.map(({ key, name, short, about }) => {
       const found = records.map((r) => proofs(r, key)).filter((p) => p && levelOf(p.band));
       const used = initial ? found.slice(-1) : found.slice(0, 3);
       const mean = used.length ? used.reduce((n, p) => n + levelOf(p.band), 0) / used.length : null;
       return { name, short, about, score: mean === null ? null : Math.round(mean * 2) / 2, proofs: used };
     });
-    axes.push({ name: "Prononciation", short: "Prononciation", about: "Non évaluée : l’application n’analyse pas ta voix", score: null, proofs: [], never: true });
+    axes.push({ name: "Prononciation", short: "Prononciation", about: pronunciation?.score!=null?"Intelligibilité indicative sur un enregistrement court":"En attente d’un enregistrement", score: null, proofs: pronunciation?.score!=null?[{band:pronunciation.score+"/100",quote:pronunciation.transcript||"",note:pronunciation.verdictFr||""}]:[], never:pronunciation?.score==null });
     return axes;
   }
 
@@ -78,7 +124,7 @@
     const old=targets.find(t=>t.kind===kind&&(normalize(t.form)===normalize(form)||
       (kind==="error"&&key&&key===t.ruleKey&&normalize(t.said)===normalize(said))));
     const next={id:old?.id||targetId(kind,form),kind,ruleKey:key||old?.ruleKey||keyOf(form),
-      form,said:text(said,300),why:text(why,500),quiz,skill:Number.isInteger(skill)&&skill>=0&&skill<8?skill:null,
+      form,said:text(said,300),why:text(why,500),quiz,skill:Number.isInteger(skill)&&skill>=0&&skill<24?skill:null,
       stage:0,due:civilDay(now)+1,state:"spotted",changed:now,spotted:civilDay(now)};
     if(old){
       if(old.changed>now)return old;
@@ -303,13 +349,13 @@
 
   const validStudy=(r,byId,schedule)=>r?.study===1 && ["entry","daily"].includes(r.mode) &&
       Number.isFinite(r.time) && typeof r.done==="boolean" && Array.isArray(r.answers) &&
-      r.answers.length<=20 && r.answers.every(a=>a&&byId.has(a.id)&&typeof a.text==="string"&&a.text.length<=300&&
+      r.answers.length<=30 && r.answers.every(a=>a&&byId.has(a.id)&&typeof a.text==="string"&&a.text.length<=300&&
         (a.skip===true||a.text===""||byId.get(a.id).axis===4||[byId.get(a.id).answer,...byId.get(a.id).other].includes(a.text))) &&
-      Array.isArray(r.queue)&&r.queue.length<=20&&r.queue.every(id=>byId.has(id)) &&
-      Number.isInteger(r.target)&&r.target>=0&&r.target<8 &&
+      Array.isArray(r.queue)&&r.queue.length<=30&&r.queue.every(id=>byId.has(id)) &&
+      Number.isInteger(r.target)&&r.target>=0&&r.target<24 &&
       r.answers.every((a,k)=>a.id===r.queue[k]&&(!a.skip||byId.get(a.id).axis===2)) &&
       (r.mode==="entry"?r.answers.every((a,k)=>byId.get(a.id).axis===schedule[k%5])&&
-        (r.done?r.answers.length===20&&r.queue.length===20:r.answers.length<20&&r.queue.length===r.answers.length+1)
+        (r.done?[20,30].includes(r.answers.length)&&r.queue.length===r.answers.length:r.answers.length<30&&r.queue.length===r.answers.length+1)
         :r.queue.length===4&&r.answers.length<=4&&(!r.done||r.answers.length===4));
     function readableLog(r){
       return r!=null&&r.study!==1&&[0,1,2].includes(r.k)&&typeof r.date==="string"&&
@@ -408,7 +454,7 @@
   globalThis.EloqaCore = {
     validStudy, readableLog, microphoneEvidence, clientTargets,
     mergeSpeech, isIOS, detectSilence, resolveVoiceAction, toWav16k, clientSessions, mergeSessions,
-    levelOf, cefr, normalize, civilDay, scoreTrials, oralRadar, cleanTargets, addTarget,
+    levelOf, cefr, normalize, civilDay, scoreTrials, estimateAbility, nextAssessmentItem, similarity, oralMetrics, oralRadar, cleanTargets, addTarget,
     nextReviewTime, integrateReport, mirrorMatch, mirrorTarget, matchesUse, memoryPlan,
     dueTargets, reviewTarget, noticeUse, plan, opener, liveSetup,
   };

@@ -7,15 +7,22 @@ const now = new Date(2026, 11, 30, 10).getTime(), day = 86400000;
 const quiz = ["I live ___ Paris.", "at", "in", "Devant une ville : in.", 2];
 const trials = (s) => s.split(" ").reverse().map((x) => ({ level: +x[0], ok: x[1] === "+" }));
 
-test("le niveau suit les réponses en partant de A2", () => {
-  assert.equal(C.scoreTrials(trials("2+ 3+")), null);
-  assert.equal(C.scoreTrials(trials("2- 1- 1- 1-")), 0);
-  assert.equal(C.scoreTrials(trials("2- 1+ 2- 1+")), 1);
-  assert.equal(C.scoreTrials(trials("2+ 3- 2+ 3-")), 2);
-  assert.equal(C.scoreTrials(trials("2+ 3+ 4- 3+")), 3);
-  assert.equal(C.scoreTrials(trials("2+ 3+ 4+ 5+")), 4);
-  assert.equal(C.scoreTrials(trials("4+ 5+ 5+ 5+")), 5);
-  assert.deepEqual([null, 0, 1, 2.5, 4, 5].map(C.cefr), ["à tester", "Bases", "A1", "A2+", "B1", "C1"].map((x, i) => i === 4 ? "B2" : x));
+test("test adaptatif : 100 % jusqu’à C1 et trois échecs B1 bloquent B2",()=>{
+  const perfect=[0,1,2,3,4,5].map(level=>({level,ok:true}));
+  assert.equal(C.scoreTrials(perfect),5);
+  assert.equal(C.scoreTrials([{level:5,ok:true},...Array(3).fill({level:3,ok:false}),{level:4,ok:true},{level:4,ok:true}])<=2,true);
+  assert.equal(C.scoreTrials(perfect.slice(0,3)),null);
+  assert.equal(C.scoreTrials([...perfect,{level:5,ok:true,seen:true}]),5);
+  assert.equal(C.nextAssessmentItem([{id:"a",level:1},{id:"b",level:4}],[]).id,"a");
+});
+test("voix et transcription : tolérance sans attribuer l’écrit à l’oral",()=>{
+  assert.ok(C.similarity("I live in London!","i live in london")>=.85);
+  assert.ok(C.similarity("I live in Londn","I live in London")>=.85);
+  const typing=C.oralMetrics([{a:"Although I speak English, I hesitate.",voice:false}]);
+  assert.equal(typing.utterances,0);
+  const talking=C.oralMetrics([{a:"Although I speak English, I hesitate.",voice:true}]);
+  assert.equal(talking.utterances,1);
+  assert.deepEqual(talking.connectors,["although"]);
 });
 test("une erreur revient à 1, 3, 7 puis 16 jours, et repart au lendemain après un échec", () => {
   const list = [], t = C.addTarget(list, { kind: "error", form: "I live in Paris.", said: "I live at Paris", why: "x", quiz }, now);

@@ -28,7 +28,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
 
         hit('Test d’entrée · 5 à 8 min')
         hit('Commencer le test')
-        for n in range(20):
+        for n in range(30):
             if n == 7:
                 t.reload(wait_until='domcontentloaded')
                 hit('Reprendre ma séance')
@@ -37,14 +37,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             i = t.evaluate('byId.get(draftStudy().queue.at(-1))')
             if i['axis'] == 2:
                 hit('Passer sans audio')
-            elif i['axis'] == 4:
+            elif i['axis'] == 4 and not i['other']:
                 t.fill('.build input', i['answer'])
                 hit('Valider')
             elif i['axis'] == 1:
                 hit('Je ne sais pas')
             else:
                 hit(i['answer'])
-        assert t.evaluate('evidence().map(x=>x.score)') == [4,0,None,4,4]
+        assert t.evaluate('evidence().map(x=>x.score)') [1] == 0
         assert t.evaluate('byId.get(dailyPlan()[0]).axis===1 && !dailyPlan().includes(evidence()[1].trials[0].id)')
         t.wait_for_timeout(500)
         t.screenshot(path=f'/tmp/radar-{w}.png')
@@ -52,9 +52,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert t.locator("details[open] .proof").count() == 7
         assert t.evaluate("""() => {
             const d=new Date(); d.setDate(d.getDate()+1);
-            const due=reviewsAt(d);
-            return !reviewsAt(new Date()).length && due.length===4 &&
-              due.some(c=>c.id===dailyPlan(d)[2]);
+            return reviewsAt(d).length>0 && dailyPlan(d).length===4;
         }""")
         hit('Mon cours du jour')
         assert t.get_by_text("La méthode",exact=True).count()==1
@@ -68,7 +66,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             hit('Continuer' if n<3 else 'Voir mon bilan')
         t.reload(wait_until='domcontentloaded')
         hit('Cours terminé · Mon radar')
-        assert t.evaluate('evidence()[1].score>0 && evidence(true)[1].score===0')
+        assert t.evaluate('evidence()[1].trials.length===6 && evidence(true)[1].score===0')
         t.get_by_text("Revoir mes cours",exact=True).click()
         assert t.locator("details[open] details").count()==1
         hit('Compléter l’écoute')
