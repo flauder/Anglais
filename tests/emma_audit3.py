@@ -98,5 +98,47 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(root))) 
     assert t.evaluate("opt.liveModel") == "gemini-3.8-live"
     assert not t.errors, t.errors
     print("Modèle Live, repli, jetons et mot demandé OK")
+    # Clé mémorisée seulement sur demande, jamais exportée, effacée par « Déconnecter ».
+    ok = lambda route: route.fulfill(json={"candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]}}]})
+    t = page()
+    t.route("https://generativelanguage.googleapis.com/**", ok)
+    hit = lambda label: t.get_by_role("button", name=label, exact=True).click()
+    def reopen():
+        # Application fermée puis rouverte : la session disparaît, l'appareil reste.
+        t.evaluate("sessionStorage.clear()")
+        t.reload()
+    def login(remember):
+        t.evaluate("group=4;go(4)")
+        t.fill("#secret", "cle-secrete")
+        box = t.get_by_label("Mémoriser la clé sur cet appareil")
+        assert not box.is_checked()
+        if remember: box.check()
+        assert t.input_value("#secret") == "cle-secrete"
+        hit("Tester et connecter")
+        t.get_by_text("Connexion réussie", exact=False).wait_for()
+    login(False)
+    assert "cle-secrete" not in t.evaluate("JSON.stringify(localStorage)")
+    reopen()
+    assert t.evaluate("key") == ""
+    login(True)
+    t.screenshot(path="/tmp/cle.png")
+    reopen()
+    assert t.evaluate("key") == "cle-secrete"
+    assert "Mode local" not in t.inner_text("section")
+    t.evaluate("logs.unshift({k:0,date:'x',time:Date.now(),turns:[{q:'a',a:'b'}]});save()")
+    with t.expect_download() as d: t.evaluate("exportLogs()")
+    assert "cle-secrete" not in Path(d.value.path()).read_text()
+    assert "cle-secrete" not in t.evaluate("localStorage.againPrefs+localStorage.againLogs+localStorage.againTargets")
+    t.evaluate("group=4;go(4)")
+    assert "cle-secrete" not in t.content()
+    t.get_by_label("Mémoriser la clé sur cet appareil").uncheck()
+    assert t.evaluate("!localStorage.againKeySaved&&key==='cle-secrete'")
+    t.get_by_label("Mémoriser la clé sur cet appareil").check()
+    assert t.evaluate("!!localStorage.againKeySaved")
+    hit("Déconnecter")
+    assert t.evaluate("!localStorage.againKeySaved&&!sessionStorage.againKey&&!key")
+    reopen()
+    assert t.evaluate("key") == "" and not t.errors, t.errors
+    print("Clé mémorisée sur demande OK")
     browser.close()
     server.shutdown()

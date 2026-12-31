@@ -1894,7 +1894,7 @@
     const day = () => new Date().toDateString();
     let meter = { day: day(), calls: 0, tokens: 0 };
     try {
-      key = sessionStorage.againKey || "";
+      key = sessionStorage.againKey || localStorage.againKeySaved || "";
       let old = JSON.parse(localStorage.againMeter);
       if (old?.day === day()) meter = old;
     } catch {}
@@ -2100,18 +2100,19 @@
     );
     function connection(){
       return `<article class="setup">
-      <small>01 · ${key?'Clé en session':'Connecter Emma'}</small>
+      <small>01 · ${key?(rememberKey?'Clé mémorisée':'Clé en session'):'Connecter Emma'}</small>
       <p>Connecte-toi avec Google. Clique sur « Créer une clé API », choisis ou crée un projet, puis copie la clé.</p>
       <a target="_blank" rel="noopener noreferrer" href="https://aistudio.google.com/apikey">Créer ma clé dans Google AI Studio ↗</a>
-      <p>Colle la clé ici, dans l’application installée si tu l’utilises. Elle reste dans cette session uniquement.</p>
+      <p>Colle la clé ici, dans l’application installée si tu l’utilises.</p>
       <input type="password" id="secret" onkeydown="if(event.key==='Enter'){event.preventDefault();connect()}" aria-label="Clé API Gemini" placeholder="Clé API Gemini" autocomplete="off">
+      <label>Mémoriser la clé sur cet appareil<input type="checkbox" id="rememberKey" ${rememberKey?"checked":""} onchange="setRemember(this.checked)"></label>
       <button type="button" class="pill" id="connectBtn" onclick="connect()">Tester et connecter</button>
       <p id="result" role="status" aria-live="polite">${esc(testing)}</p>
       <div id="connectedActions">${key?'<p>Modèle classique · '+esc(opt.model)+'<br>Live et micro à vérifier séparément.</p>'+btn("Parler avec Emma","go(0);start()"):''}</div>
       ${key?btn("Déconnecter","disconnect()"):''}
 
       <details><summary>Confidentialité et coût</summary>
-      <p>La clé reste dans cet onglet. Restreins-la à Gemini. Google reçoit le profil, les messages et, si activés, les résumés. Live envoie le son du micro en continu. Le test vérifie Emma uniquement.</p>
+      <p>Sans la case « Mémoriser », la clé s’efface à la fermeture. Avec, elle reste sur ce téléphone jusqu’à « Déconnecter ». Ne coche pas sur un appareil partagé, et utilise une clé réservée à Eloqa. Elle n’est jamais ajoutée à tes exports. Google reçoit le profil, les messages et, si activés, les résumés. Live envoie le son du micro en continu. Le test vérifie Emma uniquement.</p>
       <p>Selon les conditions de Google, les échanges faits depuis l’Europe ne servent pas à améliorer ses produits, même en gratuit. Évite quand même les informations confidentielles.</p>
       <a href="https://ai.google.dev/gemini-api/terms?hl=fr" target="_blank" rel="noopener noreferrer">Conditions de Google ↗</a>
       <a href="https://ai.google.dev/gemini-api/docs/api-key?hl=fr" target="_blank" rel="noopener noreferrer">Guide de Google ↗</a>
@@ -2134,14 +2135,32 @@
       <p>La créativité varie les réponses. La limite quotidienne compte les appels locaux, dont un par connexion Live. Elle ne limite pas la facture.</p></details></article>`
     }
     let refreshConnection=false;
+    // Clé gardée à part : ni dans les réglages, ni dans les exports.
+    let rememberKey=(()=>{try{return !!localStorage.againKeySaved}catch{return false}})();
+    function storeKey(){
+      try{
+        if(key)sessionStorage.againKey=key;else sessionStorage.removeItem("againKey");
+      }catch{}
+      try{
+        if(key&&rememberKey)localStorage.againKeySaved=key;else localStorage.removeItem("againKeySaved");
+        return true;
+      }catch{return false}
+    }
+    function setRemember(on){
+      rememberKey=on;
+      const saved=storeKey(), result=$("#result");
+      if(result)result.textContent=!saved&&on?"Ton navigateur refuse de mémoriser la clé.":
+        on?(key?"Clé mémorisée sur cet appareil.":"La clé sera mémorisée après la connexion."):"Clé non mémorisée. Elle s’effacera à la fermeture.";
+    }
     function disconnect() {
       refreshConnection=true;
       key = "";
       testing = "";
       try {
         wavConsent=false;
-        sessionStorage.removeItem("againKey");
       } catch {}
+      rememberKey=false;
+      storeKey();
       draw();
     }
     function geminiError(status, body) {
@@ -2184,8 +2203,8 @@
         if(response?.ok!==true)throw Error("Google a répondu sans confirmer le test. Réessaie.");
         if(!active())return;
         key=candidate;
-        try{sessionStorage.againKey=key}catch{}
-        refreshConnection=true;testing="Connexion réussie";
+        storeKey();
+        refreshConnection=true;testing=rememberKey?"Connexion réussie · clé mémorisée":"Connexion réussie";
         draw();
         $("#result").scrollIntoView({block:"center"});
       }).catch(e=>{
